@@ -22,7 +22,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: http://fnmedia.localhost; media-src 'self' http://fnmedia.localhost blob:; connect-src 'self' ipc: http://ipc.localhost http://fnmedia.localhost; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; img-src 'self' data: http://fnmedia.localhost; media-src 'self' http://fnmedia.localhost blob:; connect-src 'self' ipc: http://ipc.localhost http://fnmedia.localhost; style-src 'self' 'unsafe-inline'",
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {
