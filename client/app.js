@@ -76,7 +76,7 @@ function playbarHTML() {
   const m = MODES[store.mode], v = store.mute ? 0 : store.vol;
   return `
   <div class="pb-now">${trackCover(s, 56, 10)}
-    <div style="min-width:0;flex:1"><div class="t">${s.t}</div><div class="a">${s.a} · ${s.al}</div></div>
+    <div class="meta"><div class="t">${s.t}</div><div class="a">${s.a} · ${s.al}</div></div>
     <span class="ib heart${store.favs.has(s.id) ? ' on' : ''}" data-act="fav" data-arg="${s.id}" title="收藏">${ic('heart', 18)}</span></div>
   <div class="pb-ctl">
     <span class="ib${store.mode === 'shuffle' ? ' on' : ''}" data-act="mode" data-arg="shuffle" title="随机播放">${ic('shuffle', 19)}</span>
@@ -160,6 +160,7 @@ document.addEventListener('scroll', e => {
   const state = vstate[key];
   if (!state) return;
   state.top = page.scrollTop;
+  updateHeadOffset(page);
   state.h = page.clientHeight;
   const atEnd = state.top + state.h >= page.scrollHeight - 400;
   const shown = state.shown || GRID_BATCH;
@@ -170,6 +171,19 @@ document.addEventListener('scroll', e => {
     render();
   }
 }, true);
+
+/* 固定标题栏高度：表头据此避让；详情页滚动后显示紧凑标题栏 */
+function updateHeadOffset(page) {
+  const bar = page.querySelector('.dt-bar');
+  if (bar) {
+    const big = page.querySelector('.dt-head, .art-row');
+    const threshold = big ? big.offsetTop + big.offsetHeight - 8 : 0;
+    page.classList.toggle('has-bar', page.scrollTop > threshold);
+  }
+  const head = page.querySelector('.page-head');
+  const height = head ? Math.round(head.getBoundingClientRect().height) : 0;
+  page.style.setProperty('--head-h', `${height}px`);
+}
 
 function songTable(rows, o = {}) {
   const cols = o.cover ? [4, 29, 14, 17, 7.5, 11, 5, 5] : [4, 32, 15, 20, 7.5, 12, 4.5, 4.5];
@@ -284,6 +298,11 @@ VIEWS.album = () => {
   const fav = store.favs.has(a.id);
   return `
 <div class="page">
+  <div class="dt-bar">
+    <div class="dt-bar-cover">${albumCover(a, 196, 16)}</div>
+    <div class="dt-bar-meta"><h1>${esc(a.t)}</h1></div>
+    <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'al:' + a.id)}<span class="ib heart${fav ? ' on' : ''}" data-act="fav" data-arg="${a.id}" title="收藏专辑">${ic('heart', 18)}</span></div>
+  </div>
   <div class="dt-head">${albumCover(a, 196, 16)}
     <div class="dt-meta"><div class="eyebrow">专辑</div><h1>${esc(a.t)}</h1>
       <div class="chips"><span class="tag" data-act="open-artist" data-arg="${esc(a.a)}">${esc(a.a)}</span>${a.y ? `<span class="tag num">${a.y}</span>` : ''}<span class="tag num">${tracks.length} 首</span>${a.fmt ? `<span class="tag">${a.fmt}</span>` : ''}${a.q ? `<span class="tag accent num">${a.q}</span>` : ''}</div>
@@ -314,6 +333,10 @@ VIEWS.artist = () => {
   const tab = store.params.tab || '歌曲', following = store.follow.has(ar.id);
   return `
 <div class="page" style="padding-top:14px">
+  <div class="dt-bar">
+    <div class="dt-bar-meta"><h1>${esc(ar.name)}</h1></div>
+    <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'ar:' + ar.id)}${btn(following ? '已关注' : '关注', 'check', '', 'follow', ar.id)}</div>
+  </div>
   <div class="art-banner" style="--c1:${ar.pal[0]};--c2:${ar.pal[1]}"><i style="width:200px;height:200px;left:12%;top:-60px;background:#fff"></i><i style="width:260px;height:260px;right:10%;top:-80px;background:${ar.pal[0]}"></i></div>
   <div class="art-row"><div class="art-av" style="--c1:${ar.pal[0]};--c3:${ar.pal[1]}">${ar.name[0]}</div>
     <div style="padding-bottom:6px"><div class="eyebrow">歌手</div><h1 style="font-size:32px;line-height:42px;font-weight:700;margin:4px 0 8px">${ar.name}</h1>
@@ -433,7 +456,7 @@ function albumCover(a, size, radius, mark) {
 function mosaicHTML(ids, size) {
   const items = ids.slice(0, 4).map(id => songById(id)).filter(Boolean);
   if (!items.length) return `<div class="mosaic" style="aspect-ratio:1${size ? `;width:${size}px;height:${size}px;flex:none` : ''}"><div class="cover" style="width:100%;height:100%">${coverSVG('empty', PALS[0])}</div></div>`;
-  return `<div class="mosaic" style="aspect-ratio:1${size ? `;width:${size}px;height:${size}px;flex:none` : ''}">${items.map(s => `<div class="cover">${coverHTML(s, 0, 0)}</div>`).join('')}</div>`;
+  return `<div class="mosaic" style="aspect-ratio:1${size ? `;width:${size}px;height:${size}px;flex:none` : ''}">${items.map(s => trackCover(s, 0, 0)).join('')}</div>`;
 }
 
 VIEWS.playlists = () => `
@@ -452,6 +475,11 @@ VIEWS.playlist = () => {
   const ids = rows.map(t => t.id);
   return `
 <div class="page">
+  <div class="dt-bar">
+    <div class="dt-bar-cover">${mosaicHTML(ids, 196)}</div>
+    <div class="dt-bar-meta"><h1>${esc(p.t)}</h1></div>
+    <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'plg:' + p.id)}</div>
+  </div>
   <div class="dt-head">${mosaicHTML(ids, 196)}
     <div class="dt-meta"><div class="eyebrow">歌单</div><h1>${esc(p.t)}</h1>
       <div class="chips"><span class="tag num">${rows.length} 首</span><span class="tag">NAS 歌单</span></div>
@@ -489,7 +517,7 @@ VIEWS.search = () => {
   <div class="page-head"><div><h1>搜索</h1><p>${q ? `“${esc(q)}” · ${songs.length + albums.length + artists.length + pls.length} 条结果${store.searchBusy ? ' · 搜索中…' : ''}` : '输入关键词搜索歌曲、专辑、歌手、歌单'}</p></div>
     ${headActions(btn('批量操作', 'check', 'sm', 'ms'), btn('清空历史', 'trash', 'sm', 'clearhist'))}</div>
   ${!q ? `<div class="sec" style="margin-top:0">搜索历史</div><div class="chips">${S0.history.map(h => `<span class="chip" data-act="searchq" data-arg="${esc(h)}">${ic('clock', 14)}${esc(h)}</span>`).join('') || '<span class="empty">暂无历史</span>'}</div>
-      <div class="sec">热门风格</div><div class="chips">${GENRES.slice(0, 6).map(([n]) => `<span class="chip" data-act="searchq" data-arg="${esc(n)}">${esc(n)}</span>`).join('')}</div>`
+      <div class="sec">热门风格</div><div class="chips">${genreRows().slice(0, 6).map(({ name: n }) => `<span class="chip" data-act="searchq" data-arg="${esc(n)}">${esc(n)}</span>`).join('')}</div>`
     : `<div class="tabs">${['歌曲', '专辑', '歌手', '歌单'].map(t => `<span class="${tab === t ? 'on' : ''}" data-act="searchtab" data-arg="${t}">${t}<b class="num" style="margin-left:6px;font-weight:400;color:var(--text-3)">${cnt[t]}</b></span>`).join('')}</div>
       ${tab === '歌曲' ? (songs.length ? vtable(songs, { cover: true, markNow: true }, 'search') : '<div class="empty">没有匹配的歌曲</div>')
       : tab === '专辑' ? `<div class="grid" style="grid-template-columns:repeat(6,1fr);margin-top:14px">${albums.map(albumCell).join('') || '<div class="empty">没有匹配的专辑</div>'}</div>`
@@ -850,6 +878,7 @@ function render() {
       if (VLIST.has(view)) page.classList.add('vscroll');
       page.dataset.vkey = view;
       page.scrollTop = st.top;
+      updateHeadOffset(page);
     }
   } catch (e) {
     if (FN && FN.reportErr) FN.reportErr('RENDER_ERR view=' + view + ' ' + (e.message || e) + ' | ' + (e.stack || '').split('\n')[1]);
