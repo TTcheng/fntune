@@ -62,6 +62,34 @@ async function render(breakInner) {
   return { info, errors };
 }
 
+test('进度数字与进度条始终同源：暂停后不会一个停在真实位置、一个归零', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+  await page.waitForTimeout(300);
+  const info = await page.evaluate(() => {
+    document.documentElement.classList.add('app');
+    const s = SONGS[0];
+    s.d = 435;
+    store.now = s.id; store.playing = false; store.pos = 159;
+    render();
+    paintPos();
+    const bar = document.querySelector('#playbar [data-seek="pos"]');
+    return {
+      text: document.querySelector('#playbar [data-live="pos"]').textContent,
+      fill: parseFloat(bar.querySelector('i').style.width),
+      handle: parseFloat(bar.querySelector('b').style.left)
+    };
+  });
+  await browser.close();
+  assert.deepEqual(errors, [], '页面不应有异常');
+  assert.equal(info.text, '2:39', '数字必须显示真实位置');
+  assert.ok(Math.abs(info.fill - 159 / 435 * 100) < 0.1, '进度条必须画在真实位置');
+  assert.equal(info.fill, info.handle, '填充与手柄必须同一个百分比');
+});
+
 test('长歌名与长歌手不会盖住播放条控件', { skip }, async () => {
   const { info, errors } = await render(false);
   assert.deepEqual(errors, [], '页面不应有异常');

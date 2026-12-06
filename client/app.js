@@ -1475,21 +1475,32 @@ document.addEventListener('contextmenu', e => {
   store.ctx = c; rerender();
 });
 
+/* 进度显示的唯一出口：数字与进度条永远用同一个 store.pos 绘制，避免两者发散
+   （曾经的形态：数字停在真实位置，进度条却留在 0，看起来像「暂停后进度归零」）。 */
+function paintPos() {
+  const s = songById(store.now), dur = s && s.d ? s.d : 0;
+  const p = dur ? Math.max(0, Math.min(100, store.pos / dur * 100)) : 0;
+  document.querySelectorAll('[data-live="pos"]').forEach(n => { n.textContent = mmss(store.pos); });
+  document.querySelectorAll('#playbar [data-seek="pos"]').forEach(bar => {
+    const i = bar.querySelector('i'), b = bar.querySelector('b');
+    if (i) i.style.width = p + '%';
+    if (b) b.style.left = p + '%';
+  });
+}
 /* 播放时钟：只更新数字与进度，不整页重绘 */
 setInterval(() => {
   if (!store.playing) return;
   const s = songById(store.now); if (!s || !s.d) return;
   // 真实播放：以 audio.currentTime 为准；mock 时钟兜底
-  if (FN.hasTauri) { const t = FN.tickReal(); if (t != null) store.pos = t; }
-  else store.pos += 1;
+  if (FN.hasTauri) {
+    const t = FN.tickReal();
+    // 加载/拖动/拆流期间 currentTime 会瞬时读到 0，别用它把已知位置冲掉
+    if (t != null && (t > 0 || store.pos === 0)) store.pos = t;
+  } else store.pos += 1;
   // 真实播放由 audio 的 ended 事件推进；这里只兜底 mock 时钟（P1-7）
   if (!FN.hasTauri && store.pos >= s.d) { next(true); rerender(); return; }
   if (store.overlay === 'player') { updateLyricHighlight(); }
-  else {
-    document.querySelectorAll('[data-live="pos"]').forEach(n => n.textContent = mmss(store.pos));
-    const bar = document.querySelector('#playbar [data-seek="pos"]');
-    if (bar) { const p = store.pos / s.d * 100; bar.querySelector('i').style.width = p + '%'; bar.querySelector('b').style.left = p + '%'; }
-  }
+  else paintPos();
 }, 1000);
 /* 歌词高亮滚动：只改 class，不重建 DOM（否则丢失滚动位置） */
 function updateLyricHighlight() {

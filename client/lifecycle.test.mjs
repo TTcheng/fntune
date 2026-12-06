@@ -79,6 +79,30 @@ test('pausing HLS saves the live position before media teardown and resumes ther
   assert.equal(audio.element.currentTime, 37);
 });
 
+test('pausing while the media element reports 0 must not wipe the known position', async () => {
+  // 加载 / 拖动 / 拆流期间 currentTime 会瞬时读到 0；拿它当暂停位置会让进度条跳回 0
+  const { fn, store, players, audio } = harness(async () => ok({}));
+  await fn.playReal(dsd, 0);
+  players[0].ready();
+  audio.element.readyState = 4;
+  audio.element.currentTime = 0;
+  store.pos = 159;
+  await fn.pauseReal(true);
+  assert.equal(store.pos, 159, '不能把 0 当成暂停位置');
+});
+
+test('pausing mid-seek keeps the position the user dragged to', async () => {
+  const { fn, store, players, audio } = harness(async () => ok({}));
+  await fn.playReal(dsd, 0);
+  players[0].ready();
+  audio.element.readyState = 4;
+  audio.element.seeking = true;
+  audio.element.currentTime = 0;
+  store.pos = 42;
+  await fn.pauseReal(true);
+  assert.equal(store.pos, 42);
+});
+
 test('switching tracks invalidates an HLS manifest callback and quits the old task', async () => {
   const requests = [];
   const { fn, players, audio } = harness(async (_cmd, p) => { requests.push(p.path); return ok({}); });

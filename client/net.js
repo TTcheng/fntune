@@ -792,8 +792,11 @@ const FN = (() => {
   function pauseReal(preservePosition = false) {
     if (audio) {
       // HLS teardown can clear currentTime. Pending requests may still show the previous source.
-      if (preservePosition && mediaPositionRequest === playbackRequest && audio.readyState >= 1 && Number.isFinite(audio.currentTime)) {
-        store.pos = Math.floor(audio.currentTime);
+      // 加载 / 拖动 / 拆流过程中 currentTime 会瞬时为 0，不能拿 0 覆盖已知位置（否则进度条跳回 0）
+      const t = audio.currentTime;
+      const reliable = Number.isFinite(t) && !audio.seeking && (t > 0 || !(store.pos > 0));
+      if (preservePosition && mediaPositionRequest === playbackRequest && audio.readyState >= 1 && reliable) {
+        store.pos = Math.floor(t);
       }
       audio.pause();
     }
