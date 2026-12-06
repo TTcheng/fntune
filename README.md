@@ -72,20 +72,26 @@ FnTune/
 ### 开发
 
 ```powershell
-cd src-tauri
-cargo tauri dev
+.\dev.ps1            # 或双击 dev.cmd
 ```
 
-> ⚠️ **必须用 `cargo tauri dev`**，不要用裸 `cargo build`。
+脚本自己找 cargo / rustup / MSVC，然后跑 `cargo tauri dev`：调试构建（本项目约 13s，
+release 打包约 2min），不写 `dist/`。`src-tauri/` 的改动会自动重编译重启；
+`client/` 的前端改动要重跑 `dev.ps1`（增量约 5s）。
+
+> ⚠️ **必须用 `cargo tauri dev` / `dev.ps1`**，不要用裸 `cargo build`。
 > 前端资源在编译期嵌入 exe；裸 `cargo build` 不会感知 `client/` 的变化，会跑旧资源
 > （若必须用，先 `cargo clean -p fntune`）。
 
 ### 打包
 
 ```powershell
-cd src-tauri
-cargo tauri build      # 产物在 target/release/bundle/nsis/
+.\build.ps1              # release + NSIS 安装包 → dist\
+.\build.ps1 -SkipBundle  # 只出 FnTune.exe，跳过 NSIS
+.\build.ps1 -SkipTest    # 跳过前端 / Rust 测试
 ```
+
+NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；日常改代码用 `dev.ps1`。
 
 ### 测试
 

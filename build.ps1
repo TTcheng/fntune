@@ -18,6 +18,11 @@
     注意：本文件必须保存为 UTF-8 with BOM，否则 Windows PowerShell 5.1
     会按 GBK 解析中文注释，导致语法错误。
 
+.PARAMETER Dev
+    不打包，启动 cargo tauri dev（调试构建，比 release 快一个数量级）。
+    src-tauri/ 改动会自动重编译重启；client/ 前端改动要重跑本脚本。
+    dev.ps1 就是这个开关的快捷入口。
+
 .PARAMETER SkipTest
     跳过测试（仅打包）
 
@@ -35,9 +40,13 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\build.ps1 -Clean -OutDir D:\FnTune
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\dev.ps1
 #>
 [CmdletBinding()]
 param(
+    [switch]$Dev,
     [switch]$SkipTest,
     [switch]$SkipBundle,
     [switch]$Clean,
@@ -172,6 +181,14 @@ try {
     Write-Ok "$cli · $target"
 } finally {
     Pop-Location
+}
+
+if ($Dev) {
+    Write-Step '开发模式（tauri dev：调试构建，不打包）'
+    Write-Note 'Rust 改动自动重编译重启；client/ 前端改动需重跑本脚本（增量编译约 10s）'
+    $cmd = '"{0}" tauri dev --target {1}' -f $script:cargoFound, $target
+    $rc = Invoke-InMsvc "$cmd 2>&1" $srcTauri
+    exit $rc
 }
 
 if (-not $SkipTest) {
