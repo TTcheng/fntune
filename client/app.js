@@ -127,16 +127,25 @@ function songRows(rows, o = {}) {
    表格行高固定 44px：只渲染视口内 ±OVERSCAN 行，用占位行撑出总高度。
    网格单元高度不定：不做虚拟化，改为滚到底部附近时追加下一批。
    ponytail: 服务端分页 + 网格虚拟化留到曲库规模再上一档时做（现在首屏数据已全量在内存）。 */
-const ROW_H = 44, OVERSCAN = 20, GRID_BATCH = 60;
+const ROW_H = 44, OVERSCAN = 24, GRID_BATCH = 60;
 const vstate = {};
+
+function windowBounds(list, saved) {
+  const first = Math.max(0, Math.floor(saved.top / ROW_H) - OVERSCAN);
+  const last = Math.min(list.length, Math.ceil((saved.top + (saved.h || 900)) / ROW_H) + OVERSCAN);
+  return { first, last };
+}
 
 function vtable(rows, o = {}, key) {
   const list = rows || [];
   const saved = vstate[key] ||= { top: 0, h: 900 };
+  saved.rows = list;
+  saved.o = o;
   saved.renderedTop = saved.top;
   // 视口内 ± OVERSCAN 行；高度未知时先给一个保守值，render 后按实测高度修正
-  const first = Math.max(0, Math.floor(saved.top / ROW_H) - OVERSCAN);
-  const last = Math.min(list.length, Math.ceil((saved.top + (saved.h || 900)) / ROW_H) + OVERSCAN);
+  const { first, last } = windowBounds(list, saved);
+  saved.first = first;
+  saved.last = last;
   const top = first * ROW_H, bottom = Math.max(0, (list.length - last) * ROW_H);
   const cols = o.cover ? 9 : 8;
   return songTable(list.slice(first, last), Object.assign({}, o, { start: first + 1 }))
@@ -149,6 +158,49 @@ function vgrid(list, cell, key) {
   state.gridSize = all.length;
   const n = Math.min(all.length, state.shown || GRID_BATCH);
   return all.slice(0, n).map(cell).join('') || '<div class="empty">暂无内容</div>';
+}
+/* 只改表格窗口，不重建整页。小步滚动时增量挪行（删头补尾），大跳才整窗重建；
+   页头、筛选、播放条和表头节点都保持原样，避免每滚半屏就整窗重绘。 */
+function refreshTableWindow(key) {
+  const st = vstate[key];
+  if (!st || !st.rows) return false;
+  const page = document.querySelector('#content > .page[data-vkey="' + key + '"]');
+  const body = page && page.querySelector('.pbody:not(.sub)');
+  const tbl = body && body.querySelector('.tbl');
+  const tbody = tbl && tbl.tBodies && tbl.tBodies[0];
+  if (!tbody) return false;
+  const list = st.rows, o = st.o;
+  const { first, last } = windowBounds(list, st);
+  const cols = o.cover ? 9 : 8;
+  const oldFirst = st.first, oldLast = st.last;
+  st.first = first;
+  st.last = last;
+  st.renderedTop = st.top;
+  if (oldFirst == null || oldLast == null || first > oldLast || last < oldFirst) {
+    // 跳得太远（拖滚动条）：整窗重建 tbody，仍不动整页
+    const html = vtable(list, o, key);
+    tbody.innerHTML = html.slice(html.indexOf('<tbody>') + 7, html.lastIndexOf('</tbody>'));
+    return true;
+  }
+  const dTop = first - oldFirst, dBottom = last - oldLast;
+  if (!dTop && !dBottom) return true;
+  tbody.querySelectorAll(':scope > .vspacer').forEach(n => n.remove());
+  if (dTop > 0) {
+    const rows = tbody.querySelectorAll('tr[data-song]');
+    for (let i = 0; i < dTop && i < rows.length; i++) rows[i].remove();
+  } else if (dTop < 0) {
+    tbody.insertAdjacentHTML('afterbegin', songRows(list.slice(first, oldFirst), Object.assign({}, o, { start: first + 1 })));
+  }
+  if (dBottom > 0) {
+    tbody.insertAdjacentHTML('beforeend', songRows(list.slice(oldLast, last), Object.assign({}, o, { start: oldLast + 1 })));
+  } else if (dBottom < 0) {
+    const rows = tbody.querySelectorAll('tr[data-song]');
+    for (let i = 0; i < -dBottom && i < rows.length; i++) rows[rows.length - 1 - i].remove();
+  }
+  const topH = first * ROW_H, bottomH = Math.max(0, (list.length - last) * ROW_H);
+  if (topH > 0) tbody.insertAdjacentHTML('afterbegin', `<tr class="vspacer" style="height:${topH}px"><td colspan="${cols}"></td></tr>`);
+  if (bottomH > 0) tbody.insertAdjacentHTML('beforeend', `<tr class="vspacer" style="height:${bottomH}px"><td colspan="${cols}"></td></tr>`);
+  return true;
 }
 /* 内容区滚动：表格重算窗口，网格按需追加。挂在 document 上（内容区会被整页重绘）
    列表页的滚动发生在条目区 .pbody 上，首页等仍是整页 .page 滚动。 */
@@ -170,8 +222,8 @@ document.addEventListener('scroll', e => {
   if (atEnd && state.gridSize > shown) {
     state.shown = Math.min(shown + GRID_BATCH, state.gridSize);
     render();
-  } else if (state.renderedTop != null && Math.abs(state.renderedTop - state.top) >= ROW_H * 4) {
-    render();
+  } else if (state.renderedTop != null && Math.abs(state.renderedTop - state.top) >= ROW_H * 12) {
+    if (!refreshTableWindow(key)) render();
   }
 }, true);
 

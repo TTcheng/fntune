@@ -62,6 +62,47 @@ test('列表页页头固定，只有条目区滚动', { skip }, async () => {
     assert.ok(alpha > 0 && alpha < 1, '滚动时表头应半透明，不能是实心黑底');
     assert.notEqual(thAfter.bf, 'none', '滚动时表头应使用磨砂玻璃');
 
+    // 滚动重算虚拟窗口时只换表格，不整页重绘
+    const before = await page.evaluate(() => {
+      window.__pageRef = document.querySelector('#content .page');
+      const b = document.querySelector('#content .pbody');
+      b.scrollTop += 900;
+      return b.scrollTop;
+    });
+    await page.waitForTimeout(250);
+    const after = await page.evaluate(() => {
+      const p = document.querySelector('#content .page');
+      const b = p.querySelector('.pbody');
+      const th = p.querySelector('.tbl th');
+      return {
+        samePage: window.__pageRef === p,
+        rows: p.querySelectorAll('.tbl tbody tr[data-song]').length,
+        scrollTop: Math.round(b.scrollTop),
+        thTop: th ? Math.round(th.getBoundingClientRect().top) : null,
+        bodyTop: Math.round(b.getBoundingClientRect().top),
+      };
+    });
+    assert.ok(before > 0, '页面应已滚动');
+    assert.equal(after.samePage, true, '滚动时不应整页重绘');
+    assert.ok(after.rows > 0, '滚动后仍应有渲染的曲目行');
+    assert.equal(after.thTop, after.bodyTop, '重算窗口后表头仍应吸顶');
+    const win = await page.evaluate(() => {
+      const p = document.querySelector('#content .page');
+      const b = p.querySelector('.pbody');
+      const nums = [...p.querySelectorAll('.tbl tbody tr[data-song]')]
+        .map(r => parseInt(r.querySelector('td').textContent, 10)).filter(n => !isNaN(n));
+      return {
+        first: nums[0],
+        last: nums[nums.length - 1],
+        visibleFirst: Math.floor(b.scrollTop / 44) + 1,
+        visibleLast: Math.min(allSongs().length, Math.ceil((b.scrollTop + b.clientHeight) / 44)),
+        gaps: nums.slice(1).filter((n, i) => n !== nums[i] + 1).length,
+      };
+    });
+    assert.ok(win.first <= win.visibleFirst, '虚拟窗口应覆盖可视区起始行');
+    assert.ok(win.last >= win.visibleLast, '虚拟窗口应覆盖可视区结束行');
+    assert.equal(win.gaps, 0, '虚拟窗口的行号应连续');
+
     for (const route of ['library', 'albums', 'artists', 'genres', 'settings', 'srvset']) {
       const box = await page.evaluate(route => {
         go(route);
