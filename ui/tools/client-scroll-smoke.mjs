@@ -19,16 +19,38 @@ async function withPage(fn) {
   }
 }
 
-test('every page scrolls and Ctrl+F keeps the search box focused', async () => {
+test('page headers stay put and Ctrl+F keeps the search box focused', async () => {
   await withPage(async page => {
-    for (const route of ['home', 'genres', 'playlists', 'settings', 'srvset']) {
-      await page.evaluate(route => {
+    // 首页仍然是整页滚动
+    await page.evaluate(() => {
+      go('home');
+      document.querySelector('#content .page').insertAdjacentHTML('beforeend', '<div style="height:1200px"></div>');
+    });
+    await page.mouse.move(680, 500);
+    await page.mouse.wheel(0, 350);
+    await page.waitForFunction(() => document.querySelector('#content .page').scrollTop > 0);
+
+    // 其余页面：页头固定，滚轮只推动条目区
+    for (const route of ['genres', 'playlists', 'settings', 'srvset']) {
+      const box = await page.evaluate(route => {
         go(route);
-        document.querySelector('#content .page').insertAdjacentHTML('beforeend', '<div style="height:1200px"></div>');
+        const p = document.querySelector('#content .page');
+        const sc = p.querySelector('.pbody:not(.sub)') || p.querySelector('.set .pane');
+        if (sc.scrollHeight <= sc.clientHeight + 1) sc.insertAdjacentHTML('beforeend', '<div style="height:1200px"></div>');
+        const r = sc.getBoundingClientRect();
+        return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + Math.min(100, r.height / 2)) };
       }, route);
-      await page.mouse.move(680, 500);
+      await page.mouse.move(box.x, box.y);
       await page.mouse.wheel(0, 350);
-      await page.waitForFunction(() => document.querySelector('#content .page').scrollTop > 0);
+      await page.waitForFunction(route => {
+        const p = document.querySelector('#content .page');
+        const sc = p.querySelector('.pbody:not(.sub)') || p.querySelector('.set .pane');
+        return p.scrollTop === 0 && sc.scrollTop > 0;
+      }, route);
+      assert.equal(await page.evaluate(route => {
+        const p = document.querySelector('#content .page');
+        return p.classList.contains('split') && p.querySelector('.page-head').getBoundingClientRect().top === 60;
+      }, route), true, route + ' 页头不应跟着滚动');
     }
     await page.evaluate(() => {
       store.search.q = '';
