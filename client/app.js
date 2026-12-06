@@ -47,7 +47,7 @@ const navCount = id => ({ library: SONGS.length.toLocaleString(), albums: ALBUMS
 function titlebarHTML() {
   const type = store.serverConnectionType;
   return `
-  <span class="tb-logo" data-act="nav" data-arg="home" title="飞牛音乐">${ic('note', 12, 'stroke-width="2.2"')}</span>
+  <img class="tb-icon" src="app-icon.svg" width="20" height="20" alt="" draggable="false" data-act="nav" data-arg="home" title="飞牛音乐">
   <span class="tb-title" data-tauri-drag-region>飞牛音乐</span>
   <span class="tb-server" data-act="srv" title="服务器连接">${store.online ? '<span class="dot"></span>' : '<span class="dot" style="background:#ffb454;box-shadow:0 0 0 3px rgba(255,180,84,.18)"></span>'}${esc(store.serverName || 'fnOS')} · ${esc(store.conn)}${type ? ' · ' + esc(type) : ''}</span>
   <label class="tb-search${store.route === 'search' ? ' focus' : ''}">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" value="${esc(store.search.q)}" autocomplete="off" spellcheck="false"><kbd>Ctrl F</kbd></label>

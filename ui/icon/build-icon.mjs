@@ -9,13 +9,9 @@ import { encodeDib, packIco } from './ico.mjs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '../..');
 const SIZES = [16, 24, 32, 48, 64, 256];
-const SMALL_MAX = 32;          // ≤ 32px 去掉辉光与投影
 const PNG_FRAME = new Set([256]);
 
 const svg = readFileSync(resolve(here, 'icon.svg'), 'utf8');
-const smallSvg = svg
-  .replace(/<g id="ambient">[\s\S]*?<\/g>/, '')
-  .replace(' filter="url(#sh)"', '');
 
 async function render(page, source, size, ss) {
   const url = 'data:image/svg+xml;base64,' + Buffer.from(source).toString('base64');
@@ -47,8 +43,7 @@ const page = await browser.newPage();
 const pngs = {};
 const frames = [];
 for (const size of SIZES) {
-  const source = size <= SMALL_MAX ? smallSvg : svg;
-  const { png, rgba } = await render(page, source, size, size >= 256 ? 1 : 4);
+  const { png, rgba } = await render(page, svg, size, size >= 256 ? 1 : 4);
   pngs[size] = png;
   frames.push({ size, data: PNG_FRAME.has(size) ? toBuf(png) : encodeDib(rgba, size) });
 }
@@ -58,20 +53,23 @@ const big = await render(page, svg, 1024, 1);
 writeFileSync(resolve(here, 'icon-1024.png'), toBuf(big.png));
 pngs[1024] = big.png;
 
-// 预览拼图：各尺寸在深色 / 浅色任务栏底上
+// 窗口标题栏左上角用的同一份图形（client/ 是前端静态根，SVG 以 <img> 加载）
+writeFileSync(resolve(root, 'client/app-icon.svg'), svg);
+
+// 预览拼图：透明底，各尺寸直接放在深色 / 浅色 / 白色底上
 const cell = (png, size) =>
   `<div class="cell"><img src="${png}" width="${size}" height="${size}"><span>${size}</span></div>`;
 const strip = [256, 64, 48, 32, 24, 16].map(s => cell(pngs[s], s)).join('');
 const html = `<!doctype html><meta charset="utf-8"><style>
   body{margin:0;padding:32px;background:#f5f4f9;font:12px system-ui,"Segoe UI",sans-serif;color:#8d889b}
   .strip{display:flex;align-items:flex-end;gap:28px;padding:24px}
-  .dark{background:#14121b}.light{background:#e9e7f0}
+  .dark{background:#14121b}.light{background:#e9e7f0}.white{background:#ffffff}
   .cell{display:flex;flex-direction:column;align-items:center;gap:6px}
   img{display:block}
-</style><div class="strip dark">${strip}</div><div class="strip light">${strip}</div>`;
+</style><div class="strip dark">${strip}</div><div class="strip light">${strip}</div><div class="strip white">${strip}</div>`;
 const sheet = await browser.newPage({ viewport: { width: 900, height: 500 }, deviceScaleFactor: 2 });
 await sheet.setContent(html, { waitUntil: 'load' });
 await sheet.screenshot({ path: resolve(here, 'preview.png'), fullPage: true });
 
 await browser.close();
-console.log('wrote src-tauri/icons/icon.ico (' + SIZES.join('/') + ')、ui/icon/icon-1024.png、ui/icon/preview.png');
+console.log('wrote src-tauri/icons/icon.ico (' + SIZES.join('/') + ')、ui/icon/icon-1024.png、ui/icon/preview.png、client/app-icon.svg');

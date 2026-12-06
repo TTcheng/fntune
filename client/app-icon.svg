@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- 整枚标记共用一条渐变：左下深、右上浅 -->
+    <linearGradient id="red" gradientUnits="userSpaceOnUse" x1="250" y1="860" x2="810" y2="170">
+      <stop offset="0" stop-color="#e0303f"/>
+      <stop offset="1" stop-color="#ff8a95"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#red)">
+    <!-- 左角：向外再向上，与符杆留 16px 透明缝 -->
+    <path d="M454,430 C388,430 306,382 272,304 C254,262 248,220 254,178 C296,236 352,282 414,304 C430,311 444,315 454,316 Z"/>
+    <!-- 右角作符尾，与符杆留 16px 透明缝 -->
+    <path d="M546,236 C640,246 770,330 800,480 C804,540 792,600 764,650 C752,560 716,480 650,430 C606,398 572,386 546,386 Z"/>
+    <!-- 音符 -->
+    <ellipse cx="392" cy="760" rx="132" ry="102" transform="rotate(-20 392 760)"/>
+    <rect x="470" y="226" width="60" height="540" rx="16"/>
+  </g>
+</svg>
