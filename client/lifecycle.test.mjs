@@ -3,20 +3,26 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = readFileSync(new URL('./net.js', import.meta.url), 'utf8');
-const bind = new Function('window', 'store', 'Audio', 'setInterval', 'toast', 'rerender', src + `
-function songById(id) { return SONGS.find(song => song.id === id); }
-const SONGS = [], ALBUMS = [], ARTISTS = [], GENRES = [], PLAYLISTS = [], FOLDERS = [], LYRICS = [];
+const data = readFileSync(new URL('./data.js', import.meta.url), 'utf8');
+const bind = new Function('window', 'store', 'Audio', 'setInterval', 'toast', 'rerender', 'next', 'SONGS', src + `
 const MODES = { seq: true };
+const PALS = [['#000000', '#ffffff']];
+const hash = () => 0;
+function indexSongs(list) { for (const s of list) if (s && s.id != null) SONGS.push(s); }
+function reindexSongs(arr, items) { arr.length = 0; for (const x of items) arr.push(x); }
+function songById(id) { return SONGS.find(s => s.id === id); }
+const ALBUMS = [], ARTISTS = [], GENRES = [], PLAYLISTS = [], FOLDERS = [], LYRICS = [];
 return FN;`);
 
-function harness(invoke) {
-  const players = [], audio = { plays: 0 };
+function harness(invoke, opts = {}) {
+  const players = [], audio = { plays: 0, loads: 0, handlers: {} };
   class Audio {
-    constructor() { audio.element = this; }
-    addEventListener() {}
+    constructor() { audio.element = this; audio.srcs = []; audio.loads = 0; }
+    addEventListener(type, fn) { (audio.handlers[type] = audio.handlers[type] || []).push(fn); }
     getAttribute() { return this.src; }
-    play() { audio.plays++; return Promise.resolve(); }
+    play() { audio.plays++; return opts.play ? opts.play() : Promise.resolve(); }
     pause() {}
+    load() { audio.loads++; }
   }
   class Hls {
     static isSupported() { return true; }
@@ -27,8 +33,10 @@ function harness(invoke) {
     destroy() { this.destroyed = true; }
   }
   const store = { login: {}, playlists: [], vol: 50 };
-  const fn = bind({ __TAURI__: { core: { invoke } }, Hls, addEventListener() {} }, store, Audio, () => 0, () => {}, () => {});
-  return { fn, store, players, audio };
+  const SONGS = opts.songs || [];
+  const next = opts.next || (() => { store.now = (SONGS[0] || {}).id; });
+  const fn = bind({ __TAURI__: { core: { invoke } }, Hls, addEventListener() {} }, store, Audio, () => 0, () => {}, () => {}, next, SONGS);
+  return { fn, store, players, audio, SONGS };
 }
 
 const dsd = { id: 'A', fmt: 'dsd' };
@@ -111,7 +119,6 @@ test('an explicitly expired session still opens the login form', async () => {
   assert.equal(store.overlay, 'login');
 });
 
-
 test('volume and mute update audio, and saved zero volume survives restore without a track', async () => {
   const { fn, store, audio } = harness(async (cmd) => {
     if (cmd === 'state_get') return { current: 'missing-track', volume: 0 };
@@ -127,4 +134,189 @@ test('volume and mute update audio, and saved zero volume survives restore witho
   await fn.loadLibrary();
   assert.equal(store.vol, 0);
   assert.equal(audio.element.volume, 0);
+});
+
+/* ============ P1-7：play() 失败分类 ============ */
+
+test('an autoplay-policy rejection does not start a server transcode', async () => {
+  const requests = [];
+  const { fn, players } = harness(async (_cmd, p) => { requests.push(p.path); return ok({}); }, {
+    play: () => Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }))
+  });
+  await fn.playReal({ id: 'A', fmt: 'flac' }, 0);
+  assert.deepEqual(requests, [], '自动播放被拒时不得发起转码');
+  assert.equal(players.length, 0);
+});
+
+test('an unsupported format still falls back to a server transcode', async () => {
+  const requests = [];
+  const { fn, players } = harness(async (_cmd, p) => { requests.push(p.path); return ok({}); }, {
+    play: () => Promise.reject(Object.assign(new Error('nope'), { name: 'NotSupportedError' }))
+  });
+  await fn.playReal({ id: 'A', fmt: 'flac' }, 0);
+  assert.deepEqual(requests, ['/track/transcode']);
+  assert.equal(players.length, 1);
+  await fn.pauseReal();
+});
+
+test('a generic play() failure is reported without transcoding', async () => {
+  const requests = [];
+  const { fn, players } = harness(async (_cmd, p) => { requests.push(p.path); return ok({}); }, {
+    play: () => Promise.reject(Object.assign(new Error('boom'), { name: 'NetworkError' }))
+  });
+  await fn.playReal({ id: 'A', fmt: 'flac' }, 0);
+  assert.deepEqual(requests, []);
+  assert.equal(players.length, 0);
+});
+
+test('an aborted play() is silent', async () => {
+  const requests = [];
+  const { fn } = harness(async (_cmd, p) => { requests.push(p.path); return ok({}); }, {
+    play: () => Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+  });
+  await fn.playReal({ id: 'A', fmt: 'flac' }, 0);
+  assert.deepEqual(requests, []);
+});
+
+test('ended delegates once to the queue and ignores stale or paused events', async () => {
+  let advanced = 0;
+  const { fn, audio, store } = harness(async () => ok({}), {
+    next: auto => { assert.equal(auto, true); advanced++; }
+  });
+  await fn.playReal({ id: 'A', fmt: 'flac' }, 0);
+  const ended = audio.handlers.ended[0];
+  audio.element.ended = false;
+  store.playing = true;
+  ended();
+  audio.element.ended = true;
+  store.playing = false;
+  ended();
+  assert.equal(advanced, 0);
+  store.playing = true;
+  ended();
+  assert.equal(advanced, 1);
+  assert.equal(audio.plays, 1, 'the queue owns the next play request');
+});
+
+/* ============ P1-7：恢复时不预载不支持的格式 ============ */
+
+test('restore does not preload a format the player cannot play', async () => {
+  const songs = [{ id: 'A', guid: 'A', fmt: 'DSD', d: 100, t: 'x', a: 'y', al: 'z' }];
+  const { fn, audio, store } = harness(async (cmd) => {
+    if (cmd === 'state_get') return { current: 'A', queue: ['A'], position: 5, volume: 0.5, mode: 'seq' };
+    if (cmd === 'api') return ok({ list: [], total: 0 });
+  }, { songs });
+  await fn.restorePlayback();
+  assert.deepEqual(store.queue, []);
+  assert.equal(fn.playable(songs[0]), false);
+  assert.equal(audio.element, undefined, '不支持的格式不得创建 <audio>');
+  assert.equal(audio.loads, 0, '不支持的格式不得 load()');
+});
+
+test('restore preloads a playable track and seeks after metadata', async () => {
+  const songs = [{ id: 'A', guid: 'A', fmt: 'FLAC', d: 100, t: 'x', a: 'y', al: 'z' }];
+  const { fn, audio, store } = harness(async (cmd) => {
+    if (cmd === 'state_get') return { current: 'A', queue: ['A'], position: 5, volume: 0.5, mode: 'seq' };
+    if (cmd === 'api') return ok({ list: [], total: 0 });
+  }, { songs });
+  await fn.restorePlayback();
+  assert.deepEqual(store.queue, []);
+  assert.equal(audio.element.src, 'http://fnmedia.localhost/track/A');
+  assert.equal(audio.loads, 1);
+});
+
+/* ============ P1-2：缓存失效 ============ */
+
+test('invalidate drops one detail and the next read refetches', async () => {
+  let calls = 0;
+  const { fn } = harness(async (cmd, p) => {
+    if (cmd !== 'api') return;
+    calls++;
+    if (p.path === '/playlist/detail') return ok({ guid: 'P1', name: 'p', trackCount: 0 });
+    return ok({ list: [{ guid: 't' + calls, title: 't' }], total: 1 });
+  });
+  const first = await fn.playlistDetail('P1');
+  const second = await fn.playlistDetail('P1');
+  assert.equal(first, second, '未失效时命中缓存');
+  const before = calls;
+  fn.invalidate('playlist', 'P1');
+  const third = await fn.playlistDetail('P1');
+  assert.notEqual(third, first, '失效后必须重新拉取');
+  assert.ok(calls > before);
+});
+
+test('invalidate with no guid clears the whole kind and other kinds survive', async () => {
+  const { fn } = harness(async (cmd) => {
+    if (cmd !== 'api') return;
+    return ok({ guid: 'P1', name: 'p', trackCount: 0 });
+  });
+  await fn.playlistDetail('P1');
+  await fn.playlistDetail('P2');
+  fn.invalidate('playlist');
+  // 两次都重新拉取（此处只验证不抛错且能再次成功）
+  assert.ok(await fn.playlistDetail('P1'));
+  assert.ok(await fn.playlistDetail('P2'));
+});
+
+test('playlist writes invalidate the affected detail', async () => {
+  const seen = [];
+  const { fn } = harness(async (cmd, p) => {
+    if (cmd !== 'api') return;
+    seen.push(p.path);
+    return ok({ guid: 'P1', name: 'p', trackCount: 0 });
+  });
+  await fn.playlistDetail('P1');
+  await fn.playlistAddTracks('P1', ['t1']);
+  await fn.playlistDetail('P1');
+  const detailReads = seen.filter(p => p === '/playlist/detail').length;
+  assert.equal(detailReads, 2, '加歌后必须重新拉取详情');
+});
+
+/* ============ P1-4：歌单预览只取 4 首 ============ */
+
+test('playlist previews ask for four tracks and never fill the detail cache', async () => {
+  const seen = [];
+  const { fn } = harness(async (cmd, p) => {
+    if (cmd !== 'api') return;
+    seen.push(p);
+    if (p.path === '/playlist/detail') return ok({ guid: 'P1', name: 'p', trackCount: 99 });
+    return ok({ list: [{ guid: 't1', title: 'a' }, { guid: 't2', title: 'b' }], total: 99 });
+  });
+  const prev = await fn.playlistPreviews([{ id: 'P1' }]);
+  assert.equal(prev.length, 1);
+  assert.equal(prev[0].length, 2);
+  assert.equal(seen.length, 1, '只发一次请求，不拉全量');
+  assert.equal(seen[0].path, '/track/playlist-detail/list');
+  assert.equal(seen[0].query.size, 4);
+  assert.equal(seen[0].query.page, 1);
+  assert.equal(seen[0].query.playlistGUID, 'P1');
+  assert.ok(!seen.some(p => p.path === '/playlist/detail'), '预览不得读详情缓存');
+});
+
+/* ============ 设置落盘 ============ */
+
+test('settings round-trip through Rust', async () => {
+  const written = [];
+  const { fn } = harness(async (cmd, p) => {
+    if (cmd === 'settings_set') written.push(p.v);
+    if (cmd === 'settings_get') return { set: { lrcSize: 21 }, theme: 'light' };
+  });
+  assert.deepEqual(await fn.loadSettings(), { set: { lrcSize: 21 }, theme: 'light' });
+  await fn.saveSettings({ set: { lrcSize: 22 } });
+  assert.deepEqual(written, [{ set: { lrcSize: 22 } }]);
+});
+
+/* ============ data.js：songById 走索引 ============ */
+
+test('songById uses the index and misses return undefined', () => {
+  const fn = new Function('window', 'document', data + '\n;return { songById, indexSongs, reindexSongs, SONGS };')(
+    { __TAURI__: null, addEventListener() {} }, { querySelector: () => null });
+  assert.equal(fn.songById('s0').t, '潮汐之间');
+  assert.equal(fn.songById('nope'), undefined, '未命中不再分配数组');
+  fn.indexSongs([{ id: 'x1', t: 'new' }]);
+  assert.equal(fn.songById('x1').t, 'new');
+  fn.reindexSongs(fn.SONGS, [{ id: 'only', t: 'replaced' }]);
+  assert.equal(fn.SONGS.length, 1);
+  assert.equal(fn.songById('s0'), undefined, 'reindex 后旧 id 必须消失');
+  assert.equal(fn.songById('only').t, 'replaced');
 });

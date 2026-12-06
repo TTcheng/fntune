@@ -4,10 +4,15 @@ mod api;
 mod media;
 mod oauth;
 mod secret;
+mod store;
 mod tls;
 
 use api::AppState;
 use tauri::Manager;
+use tauri::WindowEvent;
+
+/// 关窗握手的最长等待：前端没在限时内确认落盘与转码清理就放行，并记一条日志。
+const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// 把字符串安全地嵌入 JS 字面量
 #[cfg(debug_assertions)]
@@ -105,6 +110,19 @@ fn e2e_auto_login(handle: tauri::AppHandle) {
     });
 }
 
+/// 把未完成项追加到诊断日志（关窗握手超时用）
+fn append_log(msg: &str) {
+    use std::io::Write;
+    let line = format!(
+        "[{}] {msg}
+",
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
+    );
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(api::log_path()) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}
+
 fn main() {
     // 前端资源在编译期被 generate_context! 嵌入，但 rustc 不追踪 crate 目录外的文件，
     // 所以改动 client/ 后 cargo 不会重新编译 → 跑的还是旧资源。
@@ -114,6 +132,9 @@ fn main() {
         include_str!("../../client/app.js"),
         include_str!("../../client/net.js"),
     ];
+
+    // 一次性迁移旧的单文件 store.json；失败时保留原文件
+    api::init_store();
 
     let builder = media::register(tauri::Builder::default());
     let builder = builder
@@ -129,6 +150,28 @@ fn main() {
                 }
             });
             Ok(())
+        })
+        // 关窗握手：拦下关闭请求，让前端先落盘播放状态并清理转码任务，再由 app_exit 退出。
+        // 前端没在 CLOSE_TIMEOUT 内确认就放行，并把未完成记进日志。
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                use tauri::Emitter;
+                let _ = window.emit("fntune:close", ());
+                let handle = window.app_handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(CLOSE_TIMEOUT);
+                    // 前端确认后会调 app_exit 并销毁窗口；仍可见说明握手没完成
+                    if handle.get_webview_window("main").is_some() {
+                        eprintln!("[close] handshake timed out, exiting anyway");
+                        append_log("CLOSE_TIMEOUT 关闭握手超时，未确认落盘与转码清理即退出");
+                        handle.exit(0);
+                    }
+                });
+            }
         })
         .register_asynchronous_uri_scheme_protocol("fnmusic", |ctx, request, responder| {
             let url = request.uri().to_string();
@@ -177,6 +220,9 @@ fn main() {
             api::probe_report,
             api::state_get,
             api::state_set,
+            api::settings_get,
+            api::settings_set,
+            api::app_exit,
             tls::tls_info,
             tls::tls_fingerprint,
             oauth::oauth_start,

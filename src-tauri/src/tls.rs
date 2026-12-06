@@ -7,13 +7,15 @@
 //!    客户端用 `add_root_certificate` 加载并正常校验（证书换了就连不上）。
 //! 3. **指纹核对**：展示服务器证书的 SHA-256 指纹，供用户人工比对。
 //!
-//! 说明：Rust 生态里 reqwest/native-tls 都**不暴露对端证书**（peer_certificates 未公开），
-//! 自动 TOFU（首连记录指纹、之后自动比对）需要在 TLS 层自行取证书，
-//! 只有 OpenSSL 后端的 `openssl` crate 支持，而它要求额外的 OpenSSL 运行时 —— 不值得。
-//! 因此指纹展示走一次性外部调用（PowerShell/.NET），不在连接路径上。
+//! 指纹获取此前用一次性 PowerShell 脚本把主机名插值进脚本文本，存在命令注入面。
+//! 现在直接用 `native-tls` 握手取对端证书；`native-tls` 已有（reqwest 的 TLS 后端），
+//! 不引入新依赖。自动 TOFU（首连记录指纹、之后自动比对）仍未实现。
 
 use serde::Serialize;
+use std::io::Read;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// 用户放置的服务器证书（严格模式）
 fn cert_path() -> PathBuf {
@@ -33,50 +35,42 @@ pub fn pinned_cert() -> Option<Vec<u8>> {
     std::fs::read(cert_path()).ok()
 }
 
-/// 证书指纹（一次性外部调用获取对端证书的 SHA-256）
-/// 返回 64 位十六进制字符串；失败返回 Err
+/// 对端证书的 SHA-256 指纹（64 位十六进制）。
+/// 只用于展示：握手时接受自签名证书，不参与连接路径的校验。
 pub fn probe_fingerprint(host: &str, port: u16) -> Result<String, String> {
-    // 用 PowerShell + .NET SslStream 取对端证书并算 SHA-256
-    let script = format!(
-        r#"
-$ErrorActionPreference = 'Stop'
-$h = '{h}'; $p = {p}
-$tcp = New-Object System.Net.Sockets.TcpClient
-$tcp.Connect($h, $p)
-$ssl = New-Object System.Net.Security.SslStream($tcp.GetStream(), $false, {{ param($s,$c,$ch,$e) $true }})
-$ssl.AuthenticateAsClient($h)
-$cert = $ssl.RemoteCertificate
-$hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($cert.GetRawCertData())
-([BitConverter]::ToString($hash) -replace '-','').ToLower()
-$ssl.Close(); $tcp.Close()
-"#,
-        h = host,
-        p = port
-    );
-    let tmp = std::env::temp_dir().join(format!("fntune-fp-{}.ps1", std::process::id()));
-    std::fs::write(&tmp, script).map_err(|e| format!("写入临时脚本失败: {e}"))?;
-    let out = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            tmp.to_str().unwrap_or(""),
-        ])
-        .output()
-        .map_err(|e| format!("调用 PowerShell 失败: {e}"))?;
-    let _ = std::fs::remove_file(&tmp);
-    if !out.status.success() {
-        return Err("无法读取服务器证书".into());
-    }
-    let s = String::from_utf8_lossy(&out.stdout);
-    let fp = s
-        .lines()
-        .map(str::trim)
-        .find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit()))
-        .ok_or("未解析到证书指纹")?;
-    Ok(fp.to_ascii_lowercase())
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|_| "服务器地址解析失败".to_string())?
+        .collect::<Vec<_>>();
+    let addr = addrs.first().ok_or("服务器地址解析失败")?;
+    let tcp = TcpStream::connect_timeout(addr, Duration::from_secs(10))
+        .map_err(|_| "无法连接到服务器".to_string())?;
+    tcp.set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| format!("连接设置失败: {e}"))?;
+    let connector = native_tls::TlsConnector::builder()
+        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_hostnames(true)
+        .build()
+        .map_err(|e| format!("TLS 初始化失败: {e}"))?;
+    let mut tls = connector
+        .connect(host, tcp)
+        .map_err(|e| format!("无法读取服务器证书: {e}"))?;
+    // 握手后立刻读一次，避免对端迟迟不发数据时挂住；读失败不影响指纹
+    let mut sink = [0u8; 1];
+    let _ = tls.read(&mut sink);
+    let cert = tls
+        .peer_certificate()
+        .map_err(|e| format!("无法读取服务器证书: {e}"))?
+        .ok_or("服务器未提供证书")?;
+    let der = cert.to_der().map_err(|e| format!("证书解析失败: {e}"))?;
+    Ok(sha256_hex(&der))
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// 指纹显示（短格式）
@@ -96,35 +90,33 @@ pub struct TlsInfo {
     pub fingerprint: String,
 }
 
+/// 入口统一校验：地址必须过 `api::parse_base`，再结构化取 host/port
+fn split_base(base: &str) -> Result<(String, u16), String> {
+    let normalized = crate::api::parse_base(base)?;
+    let url = url::Url::parse(&normalized).map_err(|_| "地址无效".to_string())?;
+    let host = url.host_str().ok_or("地址无效")?.trim_matches(['[', ']']).to_string();
+    let port = url.port_or_known_default().ok_or("地址无效")?;
+    Ok((host, port))
+}
+
 /// 严格模式 + 指纹查询
 #[tauri::command]
-pub fn tls_info(base: String) -> TlsInfo {
+pub async fn tls_info(base: String) -> Result<TlsInfo, String> {
+    let (host, port) = split_base(&base)?;
     let strict = has_pinned_cert();
-    let fp = match split_base(&base) {
-        Some((h, p)) => probe_fingerprint(&h, p).unwrap_or_default(),
-        None => String::new(),
-    };
-    TlsInfo { strict, fingerprint: short_fp(&fp) }
+    let fp = tauri::async_runtime::spawn_blocking(move || probe_fingerprint(&host, port).unwrap_or_default())
+        .await
+        .unwrap_or_default();
+    Ok(TlsInfo { strict, fingerprint: short_fp(&fp) })
 }
 
 /// 重新生成证书指纹（用于「证书已变更，重新信任」）
 #[tauri::command]
-pub fn tls_fingerprint(base: String) -> Result<String, String> {
-    let (h, p) = split_base(&base).ok_or("地址无效")?;
-    probe_fingerprint(&h, p)
-}
-
-/// 从 base（https://host:port）取 (host, port)
-pub fn split_base(base: &str) -> Option<(String, u16)> {
-    let rest = base
-        .strip_prefix("https://")
-        .or_else(|| base.strip_prefix("http://"))?;
-    let (h, p) = match rest.split_once(':') {
-        Some((h, p)) => (h, p),
-        None => (rest, ""),
-    };
-    let port: u16 = p.parse().unwrap_or(443);
-    Some((h.trim_matches(['[', ']']).to_string(), port))
+pub async fn tls_fingerprint(base: String) -> Result<String, String> {
+    let (host, port) = split_base(&base)?;
+    tauri::async_runtime::spawn_blocking(move || probe_fingerprint(&host, port))
+        .await
+        .map_err(|_| "指纹任务异常退出".to_string())?
 }
 
 #[cfg(test)]
@@ -133,15 +125,18 @@ mod tests {
 
     #[test]
     fn split_base_works() {
-        assert_eq!(
-            split_base("https://192.0.2.10:5667"),
-            Some(("192.0.2.10".to_string(), 5667))
-        );
-        assert_eq!(
-            split_base("https://nas.local"),
-            Some(("nas.local".to_string(), 443))
-        );
-        assert_eq!(split_base("ftp://x"), None);
+        assert_eq!(split_base("https://192.0.2.10:5667").unwrap(), ("192.0.2.10".to_string(), 5667));
+        assert_eq!(split_base("nas.local").unwrap(), ("nas.local".to_string(), 5667));
+        assert_eq!(split_base("[::1]:5667").unwrap(), ("::1".to_string(), 5667));
+        assert_eq!(split_base("https://[fd00::1]:5666").unwrap(), ("fd00::1".to_string(), 5667));
+    }
+
+    #[test]
+    fn split_base_rejects_anything_that_is_not_host_and_port() {
+        // 诊断入口不再接受任意字符串：脚本注入面已移除
+        for bad in ["", "ftp://x", "nas.local/music", "nas.local; calc", "a b.c", "nas.local:99999", "u:p@nas.local"] {
+            assert!(split_base(bad).is_err(), "should reject: {bad:?}");
+        }
     }
 
     #[test]
@@ -150,5 +145,13 @@ mod tests {
         assert_eq!(short_fp("0123456789abcdef"), "0123456789abcdef");
         assert_eq!(short_fp("0123456789abcdef0123"), "01234567…cdef0123");
         assert_eq!(short_fp("abc"), "abc");
+    }
+
+    #[test]
+    fn sha256_of_empty_matches_known_vector() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 }

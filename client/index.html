@@ -89,6 +89,16 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .sb-user .r{font-size:11.5px;color:var(--text-3);line-height:16px}
 .content{position:relative;flex:1;min-width:0;overflow:hidden}
 .page{padding:20px 28px 24px;height:100%;overflow:hidden}
+/* 列表类视图：整页纵向滚动（原先 overflow:hidden + 行数截断，只能看到前 13 行） */
+.page.vscroll{overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable}
+.page.vscroll::-webkit-scrollbar{width:10px}
+.page.vscroll::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.page.vscroll::-webkit-scrollbar-thumb:hover{background:var(--text-3);border:3px solid transparent;background-clip:content-box}
+/* 窗口化表格的占位行：只撑高度，不占视觉 */
+.vspacer td{padding:0;border:0}
+.page.vscroll .tbl thead th{position:sticky;top:-20px;z-index:2;background:var(--bg)}
+/* 详情页的表头贴在 .dt-head 下方：抵消内边距后吸在滚动容器顶部 */
+.page.vscroll .dt-head + .tbl thead th{top:-20px}
 .win.bare .sidebar,.win.bare .playbar{display:none}
 /* ============ 交互原型补充样式 ============ */
 .win [data-act]{cursor:pointer}
@@ -233,6 +243,8 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .pb-prog{display:flex;align-items:center;gap:10px;width:100%;max-width:560px;font-size:11.5px;color:var(--text-3)}
 .pb-right{display:flex;align-items:center;gap:2px;width:300px;justify-content:flex-end}
 .pb-right .vol{display:flex;align-items:center;gap:8px;width:120px;margin-left:6px}
+.pb-right .vol .bar{cursor:pointer}
+.pb-right .vol .bar::before{content:"";position:absolute;inset:-10px 0}
 .pb-right .vol .bar b{width:10px;height:10px}
 .pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;color:var(--text-2);background:var(--hover);border:1px solid var(--line)}
 .pill .ic{color:var(--accent-text)}
@@ -410,7 +422,7 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 <body>
 <div class="win" id="win">
   <div class="amb"><i></i><i></i><i></i></div>
-  <header class="titlebar" id="titlebar"></header>
+  <header class="titlebar" id="titlebar" data-tauri-drag-region></header>
   <div class="body">
     <nav class="sidebar" id="sidebar"></nav>
     <main class="content" id="content"></main>

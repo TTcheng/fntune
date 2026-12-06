@@ -194,7 +194,18 @@ for (const [aid, names] of Object.entries(TRACKS)) {
   });
 }
 ALBUM_TRACKS.a1[4].cue = 1;
-const songById = id => SONGS.find(s => s.id === id) || Object.values(ALBUM_TRACKS).flat().find(s => s.id === id);
+/* id → 曲目索引：songById 走 Map，未命中不再临时拼一个 800+ 元素的数组 */
+const SONG_INDEX = new Map();
+function indexSongs(list) { for (const s of list) if (s && s.id != null) SONG_INDEX.set(s.id, s); }
+/* 原地替换数组内容并同步索引（net.js 灌真实数据时用） */
+function reindexSongs(arr, items) {
+  for (const s of arr) if (s && s.id != null) SONG_INDEX.delete(s.id);
+  arr.length = 0;
+  for (const x of items) { arr.push(x); if (x && x.id != null) SONG_INDEX.set(x.id, x); }
+}
+indexSongs(SONGS);
+indexSongs(Object.values(ALBUM_TRACKS).flat());   // 仅原型环境会引用这些 id
+const songById = id => SONG_INDEX.get(id);
 const GENRES = [
   ['流行', 312, PALS[0], ['林深见鹿', '苏晚']], ['独立摇滚', 148, PALS[12], ['青柠计划']], ['City Pop', 96, PALS[4], ['落日飞行']],
   ['民谣', 132, PALS[6], ['苏晚']], ['后摇', 74, PALS[7], ['北纬三十度']], ['电子', 88, PALS[1], ['潮汐电台']],

@@ -1,18 +1,54 @@
-use serde::{Deserialize, Serialize};
+use crate::store::{self, PlaybackState, SessionFile};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 
 pub const API_PREFIX: &str = "/music/api/v1";
-const ALLOWED_PREFIXES: [&str; 15] = [
-    "/album", "/artist", "/track", "/lyric", "/playlist", "/favorite-track", "/play-history",
-    "/folder-view", "/genre", "/search", "/user", "/settings", "/sys", "/static",
-    "/app-center",
+pub(crate) const USER_AGENT: &str = "FnTune/0.1";
+
+/// 端点级白名单：(method, path, 是否写)。未登记的端点默认拒绝。
+/// 表内容取自 `client/net.js` 与 `client/app.js` 的全部 `GET`/`POST` 调用点。
+/// `/user`、`/settings`、`/sys` 不在通用通道内（登录、登出、会话校验走专用命令）。
+const ENDPOINTS: &[(&str, &str, bool)] = &[
+    ("GET", "/album/detail", false),
+    ("GET", "/album/list", false),
+    ("GET", "/app-center/authed-dir/list", false),
+    ("GET", "/app-center/authed-dir/sub/list", false),
+    ("GET", "/artist/detail", false),
+    ("GET", "/artist/list", false),
+    ("GET", "/favorite-track/list", false),
+    ("GET", "/genre/detail", false),
+    ("GET", "/genre/list", false),
+    ("GET", "/lyric/list", false),
+    ("GET", "/play-history/list", false),
+    ("GET", "/playlist/detail", false),
+    ("GET", "/playlist/list", false),
+    ("GET", "/search/album", false),
+    ("GET", "/search/artist", false),
+    ("GET", "/search/playlist", false),
+    ("GET", "/search/suggest", false),
+    ("GET", "/search/track", false),
+    ("GET", "/track/album-detail/list", false),
+    ("GET", "/track/artist-detail/list", false),
+    ("GET", "/track/genre-detail/list", false),
+    ("GET", "/track/list", false),
+    ("GET", "/track/playlist-detail/list", false),
+    ("POST", "/favorite-track/create", true),
+    ("POST", "/favorite-track/delete", true),
+    ("POST", "/playlist/add-track", true),
+    ("POST", "/playlist/create", true),
+    ("POST", "/playlist/delete", true),
+    ("POST", "/playlist/edit", true),
+    ("POST", "/playlist/remove-track", true),
+    ("POST", "/track/transcode", true),
+    ("POST", "/track/transcode/heartbeat", true),
+    ("POST", "/track/transcode/quit", true),
 ];
-const USER_AGENT: &str = "FnTune/0.1";
 
 #[derive(Clone)]
 pub(crate) struct Session {
@@ -24,113 +60,31 @@ pub(crate) struct Session {
 #[derive(Default)]
 pub struct AppState {
     session: Mutex<Option<Session>>,
-    pub(crate) device_id: Mutex<Option<String>>,
+    /// 媒体专用客户端缓存，键为「是否严格 TLS」，避免每个分片请求都重建客户端
+    pub(crate) media_client: Mutex<Option<(bool, reqwest::blocking::Client)>>,
 }
 
 impl AppState {
     pub(crate) fn session(&self) -> Option<Session> {
-        self.session.lock().unwrap().clone()
+        self.session.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn replace_session(&self, session: Option<Session>) -> Option<Session> {
-        std::mem::replace(&mut *self.session.lock().unwrap(), session)
+        std::mem::replace(&mut *self.session.lock().unwrap_or_else(|e| e.into_inner()), session)
     }
-}
 
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Persist {
-    pub base: String,
-    pub token: String,
-    /// 令牌是否已用 DPAPI 加密（false = 旧版明文，读取时自动升级）
-    #[serde(default)]
-    pub token_encrypted: bool,
-    pub device_id: String,
-    #[serde(default)]
-    pub strict_tls: bool,
-    #[serde(default)]
-    pub user_name: String,
-    #[serde(default)]
-    pub server_name: String,
-    /// 上次播放状态：队列 / 当前曲目 guid / 位置（秒）/ 音量 / 播放模式
-    #[serde(default)]
-    pub playback: Option<PlaybackState>,
-}
-
-/// 播放状态（可缺失：首次运行没有）
-#[derive(Serialize, Deserialize, Clone, Default)]
-pub struct PlaybackState {
-    /// 队列（曲目 guid）
-    #[serde(default)]
-    pub queue: Vec<String>,
-    /// 当前曲目 guid
-    #[serde(default)]
-    pub current: String,
-    /// 播放位置（秒）
-    #[serde(default)]
-    pub position: f64,
-    /// 音量 0..1
-    #[serde(default)]
-    pub volume: f64,
-    /// 播放模式：seq | loopall | loop1 | shuffle
-    #[serde(default)]
-    pub mode: String,
-}
-
-fn store_path() -> PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    let dir = PathBuf::from(base).join("FnTune");
-    let _ = fs::create_dir_all(&dir);
-    dir.join("store.json")
-}
-
-/// 保存持久化（令牌自动用 DPAPI 加密）
-fn save_persist(p: &Persist) {
-    let mut p2 = p.clone();
-    // 明文令牌 → 加密存储
-    if !p2.token_encrypted {
-        if let Some(enc) = crate::secret::encrypt_b64(&p2.token) {
-            p2.token = enc;
-            p2.token_encrypted = true;
+    /// 媒体通道客户端：无总超时（只限连接），与 API 的 20s 总超时分开
+    pub(crate) fn media_client(&self, strict_tls: bool) -> Result<reqwest::blocking::Client, String> {
+        let mut slot = self.media_client.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((strict, c)) = slot.as_ref() {
+            if *strict == strict_tls {
+                return Ok(c.clone());
+            }
         }
+        let c = crate::media::build_media_client(strict_tls)?;
+        *slot = Some((strict_tls, c.clone()));
+        Ok(c)
     }
-    let _ = fs::write(store_path(), serde_json::to_string_pretty(&p2).unwrap_or_default());
-}
-
-/// 读取持久化并把令牌解密回明文（供内部使用）
-fn load_persist() -> Option<Persist> {
-    let data = fs::read_to_string(store_path()).ok()?;
-    // 容忍 UTF-8 BOM（PowerShell Set-Content -Encoding UTF8 会写入 BOM）
-    let data = data.strip_prefix('\u{feff}').unwrap_or(&data);
-    let mut p: Persist = serde_json::from_str(&data).ok()?;
-    if p.token_encrypted {
-        p.token = crate::secret::decrypt_b64(&p.token).unwrap_or_default();
-        if p.token.is_empty() {
-            return None; // 解密失败（换了 Windows 用户？）→ 视为无会话
-        }
-        // 内存里已是明文 → 标记复位，否则下次 save_persist 会跳过加密，
-        // 把明文 token 写进文件并标记为「已加密」，导致下次启动解密失败。
-        p.token_encrypted = false;
-    }
-    Some(p)
-}
-
-fn clear_persist() {
-    let _ = fs::remove_file(store_path());
-}
-
-/// 读取并更新持久化文件里的播放状态。
-/// 只改 playback 字段，其余字段（token 等）原样保留。
-pub fn update_playback(pb: PlaybackState) {
-    let Some(mut p) = load_persist() else {
-        return;
-    };
-    p.playback = Some(pb);
-    save_persist(&p);
-}
-
-/// 取回上次播放状态
-pub fn read_playback() -> Option<PlaybackState> {
-    load_persist().and_then(|p| p.playback)
 }
 
 /* ============ 地址解析（信任边界复核；JS 侧已校验，此处兜底） ============ */
@@ -177,7 +131,7 @@ pub fn parse_base(addr: &str) -> Result<String, String> {
     Ok(format!("https://{host}:{api_port}"))
 }
 
-/// 构建 HTTP 客户端。
+/// 构建 API 客户端。
 /// 严格模式：用户已放置 `%APPDATA%\FnTune\server.pem` 时加载为 root CA，
 /// 证书一旦更换则握手失败（而不是静默接受）。
 pub fn build_client_for(
@@ -258,6 +212,11 @@ fn expect_code(v: &Value) -> Result<&Value, String> {
     }
 }
 
+/// 响应里的 code；缺失视为 -1
+fn code_of(v: &Value) -> i64 {
+    v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1)
+}
+
 /* ============ 命令：probe ============ */
 #[derive(Serialize)]
 pub struct ServerInfo {
@@ -266,17 +225,22 @@ pub struct ServerInfo {
 }
 
 #[tauri::command]
-pub fn probe(addr: String) -> Result<ServerInfo, String> {
+pub async fn probe(addr: String) -> Result<ServerInfo, String> {
     let base = parse_base(&addr)?;
     // 严格模式：用户已导入服务器证书时启用严格校验
-    let client = build_client_for(crate::tls::has_pinned_cert(), None)?;
-    let url = format!("{base}{API_PREFIX}/sys/config");
-    let v = get_json(&client, &url, None)?;
-    let data = expect_code(&v)?;
-    Ok(ServerInfo {
-        server_name: data["serverName"].as_str().unwrap_or("fnOS").to_string(),
-        server_version: data["serverVersion"].as_str().unwrap_or("?").to_string(),
+    let strict = crate::tls::has_pinned_cert();
+    tauri::async_runtime::spawn_blocking(move || {
+        let client = build_client_for(strict, None)?;
+        let url = format!("{base}{API_PREFIX}/sys/config");
+        let v = get_json(&client, &url, None)?;
+        let data = expect_code(&v)?;
+        Ok(ServerInfo {
+            server_name: data["serverName"].as_str().unwrap_or("fnOS").to_string(),
+            server_version: data["serverVersion"].as_str().unwrap_or("?").to_string(),
+        })
     })
+    .await
+    .map_err(|_| "探测任务异常退出".to_string())?
 }
 
 /* ============ 命令：login ============ */
@@ -289,70 +253,68 @@ pub struct LoginOk {
 }
 
 #[tauri::command]
-pub fn login(addr: String, username: String, password: String, state: State<AppState>) -> Result<LoginOk, String> {
-    eprintln!("[login] addr={addr} user={username}");
+pub async fn login(
+    addr: String,
+    username: String,
+    password: String,
+    state: State<'_, AppState>,
+) -> Result<LoginOk, String> {
+    eprintln!("[login] addr={addr}");
     if username.trim().is_empty() || password.is_empty() {
         return Err("用户名或密码为空".into());
     }
     let base = parse_base(&addr)?;
-    // 严格模式：用户已导入服务器证书时启用严格校验
     let strict = crate::tls::has_pinned_cert();
-    let client = build_client_for(strict, None)?;
+    let device_id = store::store().device_id();
+    let api_base = base.clone();
 
-    // device_id：首次生成后复用
-    let mut dev = state.device_id.lock().unwrap();
-    if dev.is_none() {
-        if let Some(p) = load_persist() {
-            *dev = Some(p.device_id);
-        }
-    }
-    if dev.is_none() {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let digest = md5::compute(format!("fntune-{nanos}-{}", std::process::id()));
-        *dev = Some(format!("{:x}", digest));
-    }
-    let device_id = dev.clone().unwrap();
+    let (client, token, user, server_name, server_version) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            let client = build_client_for(strict, None)?;
+            let url = format!("{api_base}{API_PREFIX}/user/password-login");
+            let body = json!({
+                "username": username.trim(),
+                "password": sha256_hex(&password),
+                "deviceId": device_id
+            });
+            let resp = client
+                .post(&url)
+                .json(&body)
+                .send()
+                .map_err(|e| classify_reqwest(&e))?;
+            let v: Value = resp.json().map_err(|_| "响应不是 JSON".to_string())?;
+            let data = expect_code(&v)?;
+            let token = data["userToken"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .ok_or("登录响应缺少 userToken")?
+                .to_string();
+            let user = data["user"].clone();
 
-    let url = format!("{base}{API_PREFIX}/user/password-login");
-    let body = json!({"username": username.trim(), "password": sha256_hex(&password), "deviceId": device_id});
-    let resp = client
-        .post(&url)
-        .json(&body)
-        .send()
-        .map_err(|e| classify_reqwest(&e))?;
-    let v: Value = resp.json().map_err(|_| "响应不是 JSON".to_string())?;
-    let data = expect_code(&v)?;
-    let token = data["userToken"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or("登录响应缺少 userToken")?
-        .to_string();
-    let user = data["user"].clone();
+            // 服务器信息（失败不影响登录）
+            let cfg = get_json(&client, &format!("{api_base}{API_PREFIX}/sys/config"), None)
+                .ok()
+                .and_then(|r| expect_code(&r).ok().map(|d| d.clone()))
+                .unwrap_or(Value::Null);
+            let server_name = cfg["serverName"].as_str().unwrap_or("fnOS").to_string();
+            let server_version = cfg["serverVersion"].as_str().unwrap_or("1.x").to_string();
 
-    let cfg_url = format!("{base}{API_PREFIX}/sys/config");
-    let server_name = get_json(&client, &cfg_url, None)
-        .ok()
-        .and_then(|r| expect_code(&r).ok().and_then(|d| d["serverName"].as_str().map(String::from)))
-        .unwrap_or_else(|| "fnOS".into());
+            store::store().save_session(&SessionFile {
+                base: api_base.clone(),
+                token: token.clone(),
+                token_encrypted: false,
+                user_name: user["name"].as_str().unwrap_or("").to_string(),
+                server_name: server_name.clone(),
+            })
+            .map_err(|e| format!("会话落盘失败: {e}"))?;
 
-    let persist = Persist {
-        base: base.clone(),
-        token: token.clone(),
-        token_encrypted: false,
-        device_id,
-        strict_tls: false,
-        user_name: user["name"].as_str().unwrap_or("").to_string(),
-        server_name: server_name.clone(),
-        // 新登录不覆盖既有播放状态（换服务器时除外）
-        playback: load_persist().and_then(|p| {
-            if p.base == base { p.playback } else { None }
-        }),
-    };
-    save_persist(&persist);
+            Ok((client, token, user, server_name, server_version))
+        })
+        .await
+        .map_err(|_| "登录任务异常退出".to_string())??;
 
     state.replace_session(Some(Session { client, base: base.clone(), token }));
-
-    Ok(LoginOk { user, base, server_name, server_version: "1.x".into() })
+    Ok(LoginOk { user, base, server_name, server_version })
 }
 
 /* ============ 命令：restore_session ============ */
@@ -369,48 +331,64 @@ pub struct SessionOk {
     error: Option<String>,
 }
 
+impl SessionOk {
+    fn none(error: &str) -> Self {
+        SessionOk { ok: false, base: None, user: None, server_name: None, error: Some(error.into()) }
+    }
+}
+
 #[tauri::command]
-pub fn restore_session(state: State<AppState>) -> SessionOk {
-    let Some(p) = load_persist() else {
-        return SessionOk { ok: false, base: None, user: None, server_name: None, error: Some("no-store".into()) };
+pub async fn restore_session(state: State<'_, AppState>) -> Result<SessionOk, String> {
+    let Some(p) = store::store().load_session() else {
+        return Ok(SessionOk::none("no-store"));
     };
-    let client = match build_client_for(crate::tls::has_pinned_cert(), None) {
-        Ok(c) => c,
-        Err(e) => return SessionOk { ok: false, base: None, user: None, server_name: None, error: Some(e) },
-    };
-    let url = format!("{}{API_PREFIX}/user/me", p.base);
-    match get_json(&client, &url, Some(&p.token)) {
-        Ok(v) => match expect_code(&v) {
-            Ok(data) => {
-                *state.device_id.lock().unwrap() = Some(p.device_id);
-                state.replace_session(Some(Session { client, base: p.base.clone(), token: p.token }));
-                SessionOk {
-                    ok: true,
-                    base: Some(p.base),
-                    user: Some(data.clone()),
-                    server_name: Some(p.server_name.clone()),
-                    error: None,
-                }
-            }
-            Err(e) => {
-                eprintln!("[restore] token rejected: {e}");
-                state.replace_session(None);
-                clear_persist();
-                SessionOk { ok: false, base: None, user: None, server_name: None, error: Some(e) }
-            }
-        },
-        Err(e) => {
-            eprintln!("[restore] network error: {e}");
-            // 网络不通：保留持久化，允许离线打开（数据拉取会失败并提示）
-            *state.device_id.lock().unwrap() = Some(p.device_id);
-            state.replace_session(Some(Session { client, base: p.base.clone(), token: p.token }));
-            SessionOk {
+    let strict = crate::tls::has_pinned_cert();
+
+    enum Outcome {
+        Live(Value),
+        Invalid(String),
+        Keep(String),
+    }
+
+    let probe = p.clone();
+    let (client, outcome) = tauri::async_runtime::spawn_blocking(move || {
+        let client = build_client_for(strict, None)?;
+        let url = format!("{}{API_PREFIX}/user/me", probe.base);
+        let outcome = match get_json(&client, &url, Some(&probe.token)) {
+            Ok(v) if code_of(&v) == 0 => Outcome::Live(v.get("data").cloned().unwrap_or(Value::Null)),
+            // 只有会话失效码才清会话；其他非 0 码（瞬时错误）按「暂不可用」处理，保留会话
+            Ok(v) if store::is_session_invalid(code_of(&v)) => Outcome::Invalid(expect_code(&v).unwrap_err()),
+            Ok(v) => Outcome::Keep(expect_code(&v).unwrap_err()),
+            Err(e) => Outcome::Keep(e),
+        };
+        Ok::<_, String>((client, outcome))
+    })
+    .await
+    .map_err(|_| "会话恢复任务异常退出".to_string())??;
+
+    let base = p.base;
+    match outcome {
+        Outcome::Live(user) => {
+            state.replace_session(Some(Session { client, base: base.clone(), token: p.token }));
+            Ok(SessionOk { ok: true, base: Some(base), user: Some(user), server_name: Some(p.server_name), error: None })
+        }
+        Outcome::Invalid(e) => {
+            eprintln!("[restore] token rejected: {e}");
+            state.replace_session(None);
+            store::store().clear_session();
+            Ok(SessionOk::none(&e))
+        }
+        Outcome::Keep(e) => {
+            // 网络不通或服务端瞬时错误：保留会话，允许离线打开（数据拉取会失败并提示）
+            eprintln!("[restore] session kept: {e}");
+            state.replace_session(Some(Session { client, base: base.clone(), token: p.token }));
+            Ok(SessionOk {
                 ok: true,
-                base: Some(p.base),
-                user: Some(json!({"name": p.user_name, "offline": true})),
-                server_name: Some(p.server_name.clone()),
+                base: Some(base),
+                user: Some(json!({ "name": p.user_name, "offline": true })),
+                server_name: Some(p.server_name),
                 error: Some(format!("offline: {e}")),
-            }
+            })
         }
     }
 }
@@ -437,36 +415,52 @@ pub async fn resolve_server_ips(state: State<'_, AppState>) -> Result<Vec<String
 
 /* ============ 命令：logout ============ */
 #[tauri::command]
-pub fn logout(state: State<AppState>) -> Result<(), String> {
+pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
     let session = state.replace_session(None);
-    clear_persist();
+    // 只清会话文件：device_id、播放队列与设置保留
+    store::store().clear_session();
     if let Some(Session { client, base, token }) = session {
-        let url = format!("{base}{API_PREFIX}/user/logout");
-        let _ = client.post(&url).header("Cookie", format!("music-token={token}")).send();
+        tauri::async_runtime::spawn_blocking(move || {
+            let url = format!("{base}{API_PREFIX}/user/logout");
+            let _ = client.post(&url).header("Cookie", format!("music-token={token}")).send();
+        })
+        .await
+        .map_err(|_| "登出任务异常退出".to_string())?;
     }
     Ok(())
 }
 
-/* ============ 命令：api（通用转发） ============ */
+/* ============ 命令：api（通用转发，端点级白名单） ============ */
 fn validate_path(path: &str) -> Result<(), String> {
-    if path.contains("..") || path.contains('\\') || path.contains(' ') {
+    if path.contains("..") || path.contains('\\') || path.contains(' ') || path.contains("//") {
         return Err("非法路径".into());
     }
-    if !ALLOWED_PREFIXES.iter().any(|p| path == *p || path.starts_with(&format!("{p}/"))) {
-        return Err(format!("路径不在白名单: {path}"));
+    // 查询串与片段一律走 query 参数，禁止拼进 path
+    if path.contains('?') || path.contains('#') {
+        return Err("路径不得包含查询参数或片段".into());
     }
     Ok(())
+}
+
+/// (method, path) 必须同时命中同一表项
+fn authorize(method: &str, path: &str) -> Result<bool, String> {
+    validate_path(path)?;
+    let m = method.to_ascii_uppercase();
+    match ENDPOINTS.iter().find(|(em, ep, _)| *em == m && *ep == path) {
+        Some((_, _, is_write)) => Ok(*is_write),
+        None => Err(format!("未登记的端点: {m} {path}")),
+    }
 }
 
 #[tauri::command]
-pub fn api(
+pub async fn api(
     method: String,
     path: String,
     query: Option<Value>,
     body: Option<Value>,
-    state: State<AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    validate_path(&path)?;
+    let is_write = authorize(&method, &path)?;
     let Session { client, base, token } = state.session().ok_or("未连接服务器")?;
     let mut url = format!("{base}{API_PREFIX}{path}");
     if let Some(Value::Object(map)) = query {
@@ -488,36 +482,54 @@ pub fn api(
         }
     }
     let m = method.to_ascii_uppercase();
-    let mut req = match m.as_str() {
-        "GET" => client.get(&url),
-        "POST" => client.post(&url),
-        _ => return Err(format!("不支持的方法 {m}")),
-    };
-    req = req.header("Cookie", format!("music-token={token}"));
-    if m == "POST" {
-        req = req.json(&body.unwrap_or(Value::Null));
+    if is_write {
+        // 脱敏审计：只记方法与路径，不记 query 与 body
+        let line = format!(
+            "[{}] {} {}\n",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(),
+            m,
+            path
+        );
+        audit(line);
     }
-    let resp = req.send().map_err(|e| classify_reqwest(&e))?;
-    let text = resp.text().map_err(|e| format!("读取响应失败: {e}"))?;
-    serde_json::from_str(&text).map_err(|_| "响应不是 JSON".to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut req = match m.as_str() {
+            "GET" => client.get(&url),
+            "POST" => client.post(&url),
+            _ => return Err(format!("不支持的方法 {m}")),
+        };
+        req = req.header("Cookie", format!("music-token={token}"));
+        if m == "POST" {
+            req = req.json(&body.unwrap_or(Value::Null));
+        }
+        let resp = req.send().map_err(|e| classify_reqwest(&e))?;
+        let text = resp.text().map_err(|e| format!("读取响应失败: {e}"))?;
+        serde_json::from_str(&text).map_err(|_| "响应不是 JSON".to_string())
+    })
+    .await
+    .map_err(|_| "请求任务异常退出".to_string())?
+}
+
+fn audit(line: String) {
+    let path = store::dir().join("audit.log");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
 
 /* ============ 命令：probe_report（诊断通道：前端 → Rust 日志） ============ */
 #[tauri::command]
-pub fn probe_report(msg: String) {
-    let dir = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    let path = PathBuf::from(dir).join("FnTune").join("probe.log");
-    let line = format!("[{}] {}\n", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(), msg);
-    use std::io::Write;
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = f.write_all(line.as_bytes());
-    }
-    eprintln!("[probe] {msg}");
-}
-
-/// 构建 HTTP 客户端（供 oauth 模块在未登录时使用）
-pub fn build_client_public() -> Result<reqwest::blocking::Client, String> {
-    build_client_for(crate::tls::has_pinned_cert(), None)
+pub async fn probe_report(msg: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = store::dir().join("probe.log");
+        let line = format!("[{}] {}\n", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(), msg);
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(line.as_bytes());
+        }
+        eprintln!("[probe] {msg}");
+    })
+    .await
+    .map_err(|_| "日志写入任务异常退出".to_string())
 }
 
 /// 用已有 token 建立会话（NAS OAuth 换到 token 后调用）
@@ -527,7 +539,6 @@ pub fn adopt_token(
     user_name: &str,
     server_name: &str,
     base: &str,
-    device_id: &str,
 ) -> Result<(), String> {
     if token.is_empty() {
         return Err("令牌为空".into());
@@ -543,33 +554,59 @@ pub fn adopt_token(
             .unwrap_or_else(|| user_name.to_string()),
         Err(e) => return Err(e),
     };
-    let persist = Persist {
+    store::store().save_session(&SessionFile {
         base: base.to_string(),
         token: token.to_string(),
         token_encrypted: false,
-        device_id: device_id.to_string(),
-        strict_tls: false,
         user_name: name,
         server_name: server_name.to_string(),
-        playback: load_persist().and_then(|p| {
-            if p.base == base { p.playback } else { None }
-        }),
-    };
-    save_persist(&persist);
-    *state.device_id.lock().unwrap() = Some(device_id.to_string());
+    })
+    .map_err(|e| format!("会话落盘失败: {e}"))?;
     state.replace_session(Some(Session { client, base: base.to_string(), token: token.to_string() }));
     Ok(())
 }
 
 /* ============ 命令：state_get / state_set（本地播放状态） ============ */
 #[tauri::command]
-pub fn state_get() -> Option<PlaybackState> {
-    read_playback()
+pub async fn state_get() -> Result<Option<PlaybackState>, String> {
+    tauri::async_runtime::spawn_blocking(|| Ok(store::store().read_playback()))
+        .await
+        .map_err(|_| "读取播放状态失败".to_string())?
 }
 
 #[tauri::command]
-pub fn state_set(pb: PlaybackState) {
-    update_playback(pb);
+pub async fn state_set(pb: PlaybackState) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        store::store()
+            .write_playback(&pb)
+            .map_err(|e| format!("播放状态落盘失败: {e}"))
+    })
+    .await
+    .map_err(|_| "写入播放状态失败".to_string())?
+}
+
+/* ============ 命令：settings_get / settings_set（本地界面设置） ============ */
+#[tauri::command]
+pub async fn settings_get() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| Ok(store::store().read_settings()))
+        .await
+        .map_err(|_| "读取设置失败".to_string())?
+}
+
+#[tauri::command]
+pub async fn settings_set(v: Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        store::store().write_settings(&v).map_err(|e| format!("设置落盘失败: {e}"))
+    })
+    .await
+    .map_err(|_| "写入设置失败".to_string())?
+}
+
+/* ============ 命令：app_exit（关窗握手完成） ============ */
+#[tauri::command]
+pub fn app_exit(app: tauri::AppHandle) {
+    eprintln!("[close] handshake complete");
+    app.exit(0);
 }
 
 fn urlencoding_lite(s: &str) -> String {
@@ -594,47 +631,19 @@ fn sha256_hex(s: &str) -> String {
     out.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// 供 main.rs 在启动时做一次性迁移
+pub fn init_store() {
+    store::store().init();
+}
+
+/// 诊断日志路径（main.rs 关窗超时用）
+pub fn log_path() -> PathBuf {
+    store::dir().join("probe.log")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn decrypting_resets_the_encrypted_flag() {
-        // 回归：load_persist 解密后若不复位 token_encrypted，
-        // 下次 save_persist 会跳过加密，把明文 token 写进文件并标记为「已加密」，
-        // 导致再下次启动解密失败 → 会话丢失（跳登录页）。
-        let plain = "dcf1f9577512432cb456866247cbe07c";
-        let cipher = crate::secret::encrypt_b64(plain).expect("DPAPI 可用");
-        assert!(cipher.starts_with("AQAA"), "DPAPI 密文应以 AQAA 开头，实际 {}", &cipher[..cipher.len().min(8)]);
-        assert_eq!(crate::secret::decrypt_b64(&cipher).as_deref(), Some(plain));
-
-        // 模拟 load → save 的往返
-        let mut p = Persist {
-            base: "https://x".into(),
-            token: cipher.clone(),
-            token_encrypted: true,
-            device_id: "d".into(),
-            strict_tls: false,
-            user_name: "u".into(),
-            server_name: "s".into(),
-            playback: None,
-        };
-        // load 的解密 + 复位
-        p.token = crate::secret::decrypt_b64(&p.token).unwrap_or_default();
-        assert_eq!(p.token, plain);
-        p.token_encrypted = false;   // ← 这就是修复点
-        // save 会重新加密
-        let mut p2 = p.clone();
-        if !p2.token_encrypted {
-            if let Some(enc) = crate::secret::encrypt_b64(&p2.token) {
-                p2.token = enc;
-                p2.token_encrypted = true;
-            }
-        }
-        assert!(p2.token_encrypted);
-        assert_ne!(p2.token, plain, "落盘的 token 必须不是明文");
-        assert_eq!(crate::secret::decrypt_b64(&p2.token).as_deref(), Some(plain));
-    }
 
     #[test]
     fn session_replacement_preserves_existing_snapshot() {
@@ -681,17 +690,48 @@ mod tests {
     }
 
     #[test]
-    fn path_whitelist() {
-        assert!(validate_path("/track/list").is_ok());
-        assert!(validate_path("/favorite-track/create").is_ok());
-        assert!(validate_path("/playlist/add-track").is_ok());
-        assert!(validate_path("/task/list").is_err());
-        assert!(validate_path("/task/cancel").is_err());
-        assert!(validate_path("/task/retry").is_err());
-        // 音乐库目录（授权目录）需要 app-center 前缀
-        assert!(validate_path("/app-center/authed-dir/list").is_ok());
-        assert!(validate_path("/track/../user/me").is_err());
-        assert!(validate_path("/admin/secret").is_err());
-        assert!(validate_path("https://evil/x").is_err());
+    fn endpoint_table_allows_registered_pairs() {
+        assert_eq!(authorize("GET", "/track/list").unwrap(), false);
+        assert_eq!(authorize("get", "/playlist/detail").unwrap(), false);
+        assert_eq!(authorize("POST", "/playlist/add-track").unwrap(), true);
+        assert_eq!(authorize("POST", "/track/transcode/quit").unwrap(), true);
+    }
+
+    #[test]
+    fn endpoint_table_denies_everything_else() {
+        // 写操作不能走 GET，反之亦然
+        assert!(authorize("GET", "/playlist/add-track").is_err());
+        assert!(authorize("POST", "/track/list").is_err());
+        // 原前缀白名单里的管理面端点已移出通用通道
+        for p in ["/user/me", "/user/password-login", "/settings/list", "/sys/config", "/static/cover"] {
+            assert!(authorize("GET", p).is_err(), "should reject: {p}");
+        }
+        // 扫描任务端点从未存在
+        assert!(authorize("POST", "/task/list").is_err());
+        assert!(authorize("POST", "/task/cancel").is_err());
+        assert!(authorize("GET", "/admin/secret").is_err());
+        assert!(authorize("GET", "https://evil/x").is_err());
+    }
+
+    #[test]
+    fn path_injection_is_rejected() {
+        // 查询参数注入
+        assert!(authorize("GET", "/track/list?admin=1").is_err());
+        assert!(authorize("GET", "/track/list#frag").is_err());
+        assert!(authorize("GET", "/track/../user/me").is_err());
+        assert!(authorize("GET", "/track//list").is_err());
+        assert!(authorize("GET", "/track\\list").is_err());
+        assert!(authorize("GET", "/track/ list").is_err());
+        // 前缀绕过
+        assert!(authorize("GET", "/track/list/../../user/me").is_err());
+        assert!(authorize("GET", "/playlist/listx").is_err());
+    }
+
+    #[test]
+    fn endpoint_table_has_no_duplicates() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (m, p, _) in ENDPOINTS {
+            assert!(seen.insert((*m, *p)), "重复端点 {m} {p}");
+        }
     }
 }
