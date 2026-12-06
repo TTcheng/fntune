@@ -639,7 +639,7 @@ const FN = (() => {
 
   /* ============ 播放胶水 ============ */
   let audio = null, transcode = null, hbTimer = 0, hls = null;
-  let playbackRequest = 0, transcodeWork = Promise.resolve();
+  let playbackRequest = 0, mediaPositionRequest = -1, transcodeWork = Promise.resolve();
   const UNSUPPORTED = ['dsd', 'dts', 'dff', 'dsf', 'ape'];
   function playable(s) { return s && !UNSUPPORTED.includes((s.fmt || '').toLowerCase()); }
   function ensureAudio() {
@@ -743,6 +743,7 @@ const FN = (() => {
     player.on(window.Hls.Events.MANIFEST_PARSED, () => {
       if (request !== playbackRequest || player !== hls) return;
       if (at) a.currentTime = at;
+      mediaPositionRequest = request;
       a.play().catch(() => {});
     });
     player.on(window.Hls.Events.ERROR, (_e, data) => {
@@ -774,18 +775,28 @@ const FN = (() => {
     } else if (at != null && Math.abs(a.currentTime - at) > 1.5) {
       a.currentTime = at;
     }
+    mediaPositionRequest = request;
     return a.play().catch(err => {
       if (request !== playbackRequest) return;
       const name = (err && err.name) || '';
       // 只有「格式不支持」才值得走服务端转码；自动播放策略被拒时转码是白烧一次
-      if (name === 'NotSupportedError') return startTranscode(guid, at, request);
+      if (name === 'NotSupportedError') {
+        mediaPositionRequest = -1;
+        return startTranscode(guid, at, request);
+      }
       if (name === 'AbortError') return;   // 切歌 / 暂停打断，忽略
       if (name === 'NotAllowedError') { toast('浏览器阻止了自动播放，请点击播放'); return; }
       toast('该曲目暂时无法播放');
     });
   }
-  function pauseReal() {
-    if (audio) audio.pause();
+  function pauseReal(preservePosition = false) {
+    if (audio) {
+      // HLS teardown can clear currentTime. Pending requests may still show the previous source.
+      if (preservePosition && mediaPositionRequest === playbackRequest && audio.readyState >= 1 && Number.isFinite(audio.currentTime)) {
+        store.pos = Math.floor(audio.currentTime);
+      }
+      audio.pause();
+    }
     return stopTranscode();
   }
   function seekReal(sec) { if (audio && Number.isFinite(+sec)) audio.currentTime = +sec; }

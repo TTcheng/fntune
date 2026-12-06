@@ -1087,7 +1087,7 @@ const ACT = {
   scrim: () => { store.overlay = null; store.modal = null; store.ctx = null; rerender(); },
   playtoggle: () => {
     if (FN.hasTauri && store.libraryStatus !== 'ready') return;
-    if (FN.hasTauri && store.playing) FN.pauseReal(); else if (FN.hasTauri && songById(store.now)) FN.playReal(songById(store.now), store.pos);
+    if (FN.hasTauri && store.playing) FN.pauseReal(true); else if (FN.hasTauri && songById(store.now)) FN.playReal(songById(store.now), store.pos);
     store.playing = !store.playing; FN.updateMediaSession(); FN.scheduleSave(); rerender();
   },
   play: a => { play(a); rerender(); },
@@ -1296,7 +1296,7 @@ const ACT = {
     // 已废弃：启动直接恢复上次位置（暂停态），不再询问
     store.overlay = null; rerender();
   },
-  usermenu: () => { store.ctx = { kind: 'user' }; rerender(); },
+  usermenu: () => { store.ctx = store.ctx?.kind === 'user' ? null : { kind: 'user' }; rerender(); },
   srv: () => { go('srvset'); },
   shortcuts: () => { store.modal = { type: 'shortcuts', title: '快捷键' }; rerender(); },
   hintclose: () => { store.hint = null; rerender(); },
@@ -1364,8 +1364,8 @@ document.addEventListener('click', e => {
   if (!t) { if (store.ctx && !e.target.closest('.ctx')) { store.ctx = null; rerender(); } return; }
   if (t.dataset.act === 'scrim' && e.target.closest('[data-stop]')) return;
   e.stopPropagation();
-  if (t.dataset.act === 'scrim') { store.overlay = null; store.modal = null; rerender(); return; }
-  if (store.ctx) {
+  if (t.dataset.act === 'scrim') { dispatch('scrim'); return; }
+  if (store.ctx && t.dataset.act !== 'usermenu') {
     store.ctx = null;
     $('#win > .ctx')?.remove();
   }

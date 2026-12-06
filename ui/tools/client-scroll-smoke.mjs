@@ -88,3 +88,25 @@ test('detail pages show a compact bar after the cover scrolls away', async () =>
     assert.ok(await page.locator('#content .dt-bar [data-act]').count() > 0);
   });
 });
+
+test('the account menu closes on a second click, outside click or Escape', async () => {
+  await withPage(async page => {
+    const trigger = page.locator('.sb-user');
+    const menu = page.locator('#win > .ctx');
+    for (const dismiss of [
+      () => trigger.click(),
+      () => page.locator('#titlebar .tb-title').click(),
+      () => page.keyboard.press('Escape')
+    ]) {
+      await trigger.click();
+      assert.equal(await menu.count(), 1);
+      await dismiss();
+      assert.equal(await menu.count(), 0);
+    }
+    await trigger.click();
+    await menu.locator('[data-act="login"]').click();
+    await page.locator('.login [data-act="closeoverlay"]').click();
+    assert.equal(await page.locator('.login').count(), 0);
+    assert.equal(await menu.count(), 0);
+  });
+});

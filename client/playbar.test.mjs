@@ -8,11 +8,21 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { existsSync } from 'node:fs';
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(join(dir, '../ui/tools/'));
 let chromium = null;
-try { ({ chromium } = require('playwright-core')); } catch (e) { /* 没装就跳过 */ }
+let browserMissing = null;
+try {
+  ({ chromium } = require('playwright-core'));
+  // 浏览器没下载时也要跳过：构建脚本会跑 client/ 下所有 *.test.mjs
+  const exe = chromium.executablePath();
+  if (!existsSync(exe)) browserMissing = '未安装 Chromium（' + exe + '）';
+} catch (e) { browserMissing = 'playwright-core 未安装'; }
+/* 浏览器缺失时跳过，而不是让打包脚本失败。
+   设 FNTUNE_REQUIRE_BROWSER=1 可强制要求浏览器存在（CI/开发机用）。 */
+const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || false);
 
 const TITLE = '成都集团2020cypher (Prod. by HARIKIRI)';
 const ARTIST = '成都集团 / 马思唯 / KnowKnow / Melo / PSY.P / Ty. / 李尔新 / AnsrJ / Mengzi / 邓典果DDG / 王以太 / Sleepy Cat / HARIKIRI';
@@ -52,7 +62,7 @@ async function render(breakInner) {
   return { info, errors };
 }
 
-test('长歌名与长歌手不会盖住播放条控件', { skip: !chromium && 'playwright-core 未安装' }, async () => {
+test('长歌名与长歌手不会盖住播放条控件', { skip }, async () => {
   const { info, errors } = await render(false);
   assert.deepEqual(errors, [], '页面不应有异常');
   assert.equal(info.nowOverflow, 'hidden', '.pb-now 必须 overflow:hidden，否则长文字会画到控件上');
@@ -61,7 +71,7 @@ test('长歌名与长歌手不会盖住播放条控件', { skip: !chromium && 'p
   assert.ok(info.nowRight <= info.ctlLeft, '.pb-now 右边界不得越过 .pb-ctl 左边界');
 });
 
-test('即使内层盒子失去 min-width:0，外层裁剪仍拦住文字', { skip: !chromium && 'playwright-core 未安装' }, async () => {
+test('即使内层盒子失去 min-width:0，外层裁剪仍拦住文字', { skip }, async () => {
   const { info, errors } = await render(true);
   assert.deepEqual(errors, [], '页面不应有异常');
   assert.equal(info.nowOverflow, 'hidden', '.pb-now 的 overflow:hidden 是墨迹不越界的最后防线');

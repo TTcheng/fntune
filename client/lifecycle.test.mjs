@@ -65,6 +65,20 @@ test('pausing an in-flight transcode retires it before resuming the same track',
   await fn.pauseReal();
 });
 
+test('pausing HLS saves the live position before media teardown and resumes there', async () => {
+  const { fn, store, players, audio } = harness(async () => ok({}));
+  await fn.playReal(dsd, 0);
+  players[0].ready();
+  audio.element.readyState = 4;
+  audio.element.currentTime = 37.5;
+  players[0].destroy = () => { audio.element.currentTime = 0; };
+  await fn.pauseReal(true);
+  assert.equal(store.pos, 37);
+  await fn.playReal(dsd, store.pos);
+  players[1].ready();
+  assert.equal(audio.element.currentTime, 37);
+});
+
 test('switching tracks invalidates an HLS manifest callback and quits the old task', async () => {
   const requests = [];
   const { fn, players, audio } = harness(async (_cmd, p) => { requests.push(p.path); return ok({}); });
