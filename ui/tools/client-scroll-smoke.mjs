@@ -46,49 +46,6 @@ test('every page scrolls and Ctrl+F keeps the search box focused', async () => {
   });
 });
 
-test('the page head stays visible while the list scrolls', async () => {
-  await withPage(async page => {
-    await page.evaluate(() => {
-      reindexSongs(SONGS, Array.from({ length: 300 }, (_, i) => ({
-        id: `id-${i}`, t: `T${i}`, a: 'A', al: 'B', fmt: 'FLAC', q: '', d: 60
-      })));
-      go('library');
-    });
-    const head = page.locator('#content .page > .page-head');
-    const before = await head.boundingBox();
-    await page.mouse.move(680, 500);
-    await page.mouse.wheel(0, 600);
-    await page.waitForTimeout(150);
-    const after = await head.boundingBox();
-    assert.ok(after.y <= before.y + 2 && after.y >= 0, 'the page head must stay pinned to the top');
-    assert.ok(await page.locator('#content .page > .page-head [data-act]').count() > 0);
-    const th = await page.locator('#content .tbl thead th').first().boundingBox();
-    const hh = await head.boundingBox();
-    assert.ok(th.y >= hh.y + hh.height - 2, 'the table header must not hide under the fixed head');
-  });
-});
-
-test('detail pages show a compact bar after the cover scrolls away', async () => {
-  await withPage(async page => {
-    await page.evaluate(() => {
-      reindexSongs(SONGS, Array.from({ length: 120 }, (_, i) => ({
-        id: `id-${i}`, t: `T${i}`, a: 'A', al: 'B', fmt: 'FLAC', q: '', d: 60
-      })));
-      store.details['album:id-1'] = {
-        album: { id: 'id-1', t: 'Album 1', a: 'A', coverId: null },
-        tracks: SONGS.slice(0, 80).map(s => ({ id: s.id }))
-      };
-      go('album', { id: 'id-1' });
-    });
-    assert.equal(await page.locator('#content .dt-bar').isVisible(), false);
-    await page.mouse.move(680, 500);
-    await page.mouse.wheel(0, 700);
-    await page.waitForTimeout(200);
-    assert.equal(await page.locator('#content .dt-bar').isVisible(), true, 'the compact bar appears once the cover scrolls away');
-    assert.ok(await page.locator('#content .dt-bar [data-act]').count() > 0);
-  });
-});
-
 test('the account menu closes on a second click, outside click or Escape', async () => {
   await withPage(async page => {
     const trigger = page.locator('.sb-user');
