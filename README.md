@@ -4,7 +4,7 @@ Windows 桌面客户端，连接局域网 fnOS 上的飞牛音乐服务（`trim.
 
 基于 `ui/` 的定稿设计实现（26 屏视觉稿、设计令牌、交互规范）。
 
-> 📋 **完整功能清单与实现状态见 [FEATURES.md](FEATURES.md)** —— 已实现 16 项、未实现 41 项（分导航页/播放器/系统集成/连接账号/管理写操作/体验工程六类），附建议实施顺序与逆向出的服务端接口备忘。
+> 📋 **完整功能清单与实现状态见 [FEATURES.md](FEATURES.md)** —— 已实现 27 项、未实现 37 项（分导航页/播放器/系统集成/连接账号/管理写操作/体验工程六类），另附第九节「假实现与死开关清单」与逆向出的服务端接口备忘。
 
 ---
 
@@ -44,7 +44,7 @@ FnTune/
 │  ├─ app.js              # store + VIEWS[route]() + render()，从 ui/prototype 迁移
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
-│  └─ net.test.mjs        # 纯函数自检（node --test，8 用例）
+│  └─ *.test.mjs          # 纯函数自检（node --test，38 用例）
 └─ src-tauri/
    ├─ Cargo.toml  tauri.conf.json  build.rs
    ├─ capabilities/default.json
@@ -52,6 +52,11 @@ FnTune/
    └─ src/
       ├─ main.rs          # 装配、E2E 钩子（仅 debug）
       ├─ api.rs           # probe/login/restore_session/logout/api + probe_report
+      ├─ store.rs         # session/device/playback/settings 四份原子写
+      ├─ secret.rs        # DPAPI 令牌加密
+      ├─ tls.rs           # 严格模式 + 指纹
+      ├─ oauth.rs         # NAS 账号 OAuth
+      ├─ smtc.rs          # 原生 SMTC（⚠ 未编译，见 FEATURES.md 9.3）
       └─ media.rs         # fnmedia:// 协议代理（注入 token，透传 Range）
 ```
 
@@ -97,8 +102,8 @@ NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；
 ### 测试
 
 ```powershell
-node --test client/net.test.mjs     # 前端纯函数（8 用例）
-cd src-tauri && cargo test          # Rust（4 用例）
+node --test client/*.test.mjs       # 前端纯函数（38 用例）
+cd src-tauri && cargo test          # Rust（29 用例）
 ```
 
 ---
@@ -151,15 +156,17 @@ WebView2 里的 `<audio>`/`<img>` 无法携带 Cookie，而 fnOS 的封面与音
 
 ## 已知限制
 
+> 完整清单见 [FEATURES.md](FEATURES.md)。下表只列**影响日常使用**的部分。
+
 | 限制 | 原因 | 计划 |
 |---|---|---|
-| 16 个次级页面仍是设计稿占位 | 超出最小闭环范围 | 逐屏接入真实数据 |
-| DSD/DTS/APE 不能播放 | 需服务端转码 + fMP4 HLS（WebView2 不原生支持） | 集成 hls.js 后接 `/track/transcode` + 10s 心跳 |
-| 歌词未滚动 | `/lyric/list?trackGUID=` 已验可用 | 纯前端工作 |
-| NAS 账号（OAuth）登录未接 | 需要 fnOS 授权码回传 | 复用官方 `/client-login` 流程 |
-| 系统媒体（SMTC）未接 | WebView2 不把 `navigator.mediaSession` 映射到 SMTC | Rust 侧 `windows` crate |
-| 令牌明文存 `%APPDATA%\FnTune\store.json` | 单用户桌面场景可接受 | 换 Windows 凭据管理器 / DPAPI |
-| 自签证书不校验 | fnOS 使用自签证书（`CN=fnOS`） | TOFU 指纹固定（`strict_tls` 字段已预留） |
+| 文件夹页只有根节点、用户管理页是 mock | 服务端 `/folder-view/list` 参数未逆向；`/user/list` 未接 UI | 见 FEATURES.md 第九节 9.2 |
+| 均衡器 / 频谱 / 响度均衡只有 UI 无数值实现 | 未接 WebAudio | 见 FEATURES.md 第九节 9.1 |
+| 系统媒体键在 Windows 媒体面板可能不显示 | WebView2 不把 `navigator.mediaSession` 映射到 SMTC | Rust 侧 `windows` crate（`smtc.rs` 已有，未编译） |
+| 托盘 / 最小化到托盘未接 | 未引入 `tauri-plugin-tray-icon` | 见 FEATURES.md 第九节 9.3 |
+| 队列落盘截断 200 首 | `net.js:233` 硬编码 | 全量落盘 |
+| 网格未虚拟化 | `vgrid` 只追加不回收 | 十万级曲库会卡 |
+| 自签证书默认不校验 | fnOS 使用自签证书（`CN=fnOS`） | 已实现严格模式（导入 `server.pem`）；自动 TOFU 未做 |
 | 未签名 exe | SmartScreen 会提示 | 代码签名 |
 
 ---

@@ -1,8 +1,10 @@
 # FnTune 功能清单与实现状态
 
-> 快照日期：2026-12-06 · 对应版本：`v0.1.0`（`FnTune_0.1.0_x64-setup.exe`）
+> 快照日期：2026-12-07 · 对应版本：`v0.1.0`（`FnTune_0.1.0_x64-setup.exe`）
 > 服务端基线：fnOS `trim.music` v1.1.19 / `mediasrv` 0.8.46
 > 判定依据：实机验证 + 源码核对（`client/net.js` 的 API 调用点、`src-tauri/src/api.rs` 的白名单）
+>
+> **2026-12-07 复核**：新增第九节「假实现与死开关清单」，逐条给出源码证据。原有各节编号保持不变。
 
 ---
 
@@ -161,9 +163,91 @@
 `#1 文件夹页` · `#2 收藏页专辑 tab`
 `#32 断线重连` · `#33 虚拟列表` · `#34 深链` · `#35 多语言` · `#36 单实例` · `#37 日志面板`
 
+### 第四批 — 假实现清理（未开始 · 详见第九节）
+
+按「用户可见度 × 修复成本」排序：
+
+1. **收藏页专辑 tab + 专辑收藏按钮**（`app.js:294`/`app.js:400`）—— guid 语义错配，属真 bug
+2. **移除文件夹死循环**（`app.js:1221`）—— `onok` 指回自身
+3. **用户管理页 mock**（`data.js:219`）—— 接 `/user/list|create|edit|delete`
+4. **文件夹页空树**（`net.js:614`）—— 需逆向 `/folder-view/list` 参数
+5. **死开关清理**（9.1 表 16 项）—— 逐项「接线或隐藏」
+6. **队列落盘截断 200**（`net.js:233`）—— 改全量落盘
+7. **网格虚拟化**（`app.js:146`）
+8. **原生 SMTC**（`smtc.rs` 未编译）—— 需解决 `windows` crate 版本并存
+9. **托盘 / 最小化到托盘**（`tauri-plugin-tray-icon`）
+
 ---
 
-## 九、服务端接口备忘（逆向实测）
+## 九、假实现与死开关清单（2026-12-07 源码复核）
+
+前八节列的是「功能缺失」；本节列的是**UI 上看得见、点得动，但背后没有接线**的部分。
+判定方式：逐条 grep 消费点，确认设置项是否有读取方、页面是否有真实数据源。
+
+### 9.1 死开关 — 设置项有控件，无任何读取方
+
+| 设置项 | 位置 | 证据 |
+|---|---|---|
+| 频谱可视化 | `client/app.js:646` | `Math.sin` 造动画；全项目 `AnalyserNode` 0 命中 |
+| 均衡器 10 段 | `client/app.js:545` | 只改 `store.set.eqBands` 数字；`AudioContext`/`BiquadFilter` 0 命中 |
+| 响度均衡 | `client/app.js:541` | `store.set.loudness` 无读取方 |
+| 转码格式 | `client/app.js:538` | `store.set.trans` 无读取方；转码请求写死 `{codec:'flac', bitrate:256}`（`client/net.js:685`） |
+| 播放音质 | `client/app.js:537` | `store.set.quality` 仅用于顶栏文字展示（`app.js:91`），不影响请求 |
+| 自动缓存 / 网络切换 | `client/app.js:539-540` | `autoCache`/`cache` 无读取方 |
+| 液态玻璃 / 高级动画 | `client/app.js:529-530` | CSS 无 `data-glass`/`data-anim` 规则 |
+| 频谱配色 | `client/app.js:532` | `store.set.specColor` 无读取方 |
+| 界面语言 | `client/app.js:533` | `store.set.lang` 无读取方，无 i18n 框架 |
+| 主题「跟随系统」 | `client/app.js:1131` | 只弹 toast；CSS 无 `data-theme=auto`，未接 `prefers-color-scheme` |
+| 服务器「转码上限」 | `client/app.js:631` | `store.set.bitrate` 无读取方（同上，转码写死 256） |
+| 服务器「缓存目录 / 清理」 | `client/app.js:632` | 纯 `toast` 假反馈 |
+| 检查更新 | `client/app.js:565` | 纯 `toast` |
+| 「在文件管理器打开」 | `client/app.js:391` | 纯 `toast` |
+| 「复制文件名」 | `client/app.js:748` | 纯 `toast` |
+| 用户「权限」按钮 | `client/app.js:611` | 纯 `toast` |
+
+### 9.2 假数据页 — 页面能渲染，但不是真实数据
+
+| 页面 | 位置 | 问题 |
+|---|---|---|
+| 文件夹页 | `client/net.js:614` | `refill(FOLDERS, [])` 清空，目录树永远只有根节点 + 3 个假目录 |
+| 用户管理页 | `client/data.js:219`、`client/net.js:579` | 数据源是 `USERS` mock；`hydrate()` 后被重置为当前用户单条；`adduser`/`switchuser` 只改内存 |
+| 收藏页「专辑」tab | `client/app.js:400` | 用 `store.favs` 匹配**专辑** guid，但 `store.favs` 存的是**曲目** guid（`net.js:575`）→ 恒为空 |
+| 专辑详情「收藏」按钮 | `client/app.js:294` | 把专辑 guid 当曲目 guid 传给 `/favorite-track/create` → 服务端拒绝 |
+| 移除文件夹 | `client/app.js:1221` | `ACT.rmfolder` 的 `onok` 指回自身 → 确认框套确认框，删不掉 |
+| 关注歌手 | `client/app.js:1103` | `store.follow` 仅内存，不落盘、切页即丢 |
+| 首页「最近添加 14 张专辑」 | `client/app.js:243` | 硬编码文案与数字 |
+| 搜索历史 | `client/app.js:988` | 仅内存，重启即丢（未进 `settings.json`） |
+
+### 9.3 系统集成 — 整块缺失
+
+| 功能 | 证据 |
+|---|---|
+| 原生 SMTC | `src-tauri/src/smtc.rs`（147 行）存在，但 `main.rs` **无 `mod smtc;`**，`Cargo.toml` 的 `windows` 依赖被注释 → **整个文件从未编译** |
+| 托盘 / 最小化到托盘 | `tauri-plugin-tray-icon` 未引入；`client/app.js:1336` 只弹「最小化到托盘」toast |
+| 任务栏 JumpList / 自动更新 / 代码签名 | 无依赖、无配置 |
+| mDNS 发现 / 多服务器切换 / 访问码 / 单实例锁 / 深链解析 / 日志面板 / 多语言 | 无实现（`fnmusic://` 仅作 OAuth 回调，未做深链解析） |
+
+### 9.4 工程缺口
+
+| 问题 | 证据 |
+|---|---|
+| 网格未虚拟化 | `client/app.js:146` `vgrid` 只按批追加、不回收；表格式已做（`OVERSCAN`），网格未做 |
+| 队列落盘截断 200 首 | `client/net.js:233`；「播放全部」可入队数千首 → 恢复时静默丢尾 |
+| 媒体代理整包读入内存 | `src-tauri/src/media.rs:247` `resp.bytes()` 先全量读，再截窗 → 大文件内存峰值仍线性 |
+| `probe.log` 无轮转 | `src-tauri/src/api.rs:521` 无限追加 |
+| 断线重连 / 退避重试 | 无（`client/net.js:835` 有 `ponytail` 注释自认） |
+
+### 9.5 建议处理顺序
+
+1. **9.2 假数据页** — 用户一眼能看出的空功能
+2. **9.1 死开关** — 要么接线，要么从设置里隐藏
+3. **9.4 队列截断 / 网格虚拟化** — 数据量上来会崩
+4. **9.3 托盘 + SMTC** — 桌面体验刚需
+5. **服务端写操作（第六节）** — v1 主动裁剪，需先设计幂等与回滚
+
+---
+
+## 十、服务端接口备忘（逆向实测）
 
 | 事项 | 结论 |
 |---|---|
@@ -186,14 +270,17 @@
 
 ---
 
-## 十、当前测试覆盖
+## 十一、当前测试覆盖
 
 | 测试 | 位置 | 数量 |
 |---|---|---|
-| Rust 单元测试 | `src-tauri/src/{api,oauth,media,tls,secret}.rs` | 12（SHA-256 向量、地址归一化、地址拒绝、路径白名单、OAuth URL 生成、OAuth code 提取、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别） |
-| 前端纯函数测试 | `client/net.test.mjs` | 10（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2） |
+| Rust 单元测试 | `src-tauri/src/{api,oauth,media,tls,secret,store}.rs` | 29（SHA-256 向量、地址归一化、地址拒绝、路径白名单、OAuth URL 生成、OAuth code 提取、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移等） |
+| 前端纯函数测试 | `client/{net,config,lifecycle,playbar,scroll}.test.mjs` | 38（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、播放条进度同源、布局不溢出、页面滚动分区等） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
+
+> 前端测试运行：`node --test client/*.test.mjs`（当前 38 项全通过）。
+> Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境）。
 
 ### 开发注意
 
