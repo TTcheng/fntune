@@ -195,8 +195,7 @@ if ($Clean) {
 
 Write-Step '打包（release）'
 $release = Join-Path $targetRoot (Join-Path $target 'release')
-$bundleDir = Join-Path $release 'bundle
-sis'
+$bundleDir = Join-Path $release 'bundle\nsis'
 # ponytail: 以文件快照验证本次产物。并行发布时应为各构建指定独立的 CARGO_TARGET_DIR。
 $priorInstallers = @{}
 $bundleArgs = '--no-bundle'
