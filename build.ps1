@@ -70,10 +70,10 @@ function Find-Cargo {
 # ------------------------------------------------- 探测 rustup / cargo 根目录
 function Setup-RustHome {
     $bin = Split-Path $script:cargoFound -Parent
-    if ($script:cargoFound -ieq 'D:\Environment\cargoin\cargo.exe') {
+    if ($script:cargoFound -ieq 'D:\Environment\cargo\bin\cargo.exe') {
         if (-not $env:CARGO_HOME) { $env:CARGO_HOME = Split-Path $bin -Parent }
-        if (-not $env:RUSTUP_HOME -and (Test-Path 'D:\Environmentustup	oolchains' -PathType Container)) {
-            $env:RUSTUP_HOME = 'D:\Environmentustup'
+        if (-not $env:RUSTUP_HOME -and (Test-Path 'D:\Environment\rustup\toolchains' -PathType Container)) {
+            $env:RUSTUP_HOME = 'D:\Environment\rustup'
         }
     }
     $env:PATH = "$bin;$env:PATH"
