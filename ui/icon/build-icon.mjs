@@ -1,7 +1,7 @@
-// 从 icon.svg 生成 icon-1024.png、icon.ico 与 docs/icon/preview.png。
-// 用法：node src-tauri/icons/build-icon.mjs
-import { chromium } from '../../ui/tools/node_modules/playwright-core/index.mjs';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// 从 icon.svg 生成 icon-1024.png、src-tauri/icons/icon.ico 与 preview.png。
+// 用法：node ui/icon/build-icon.mjs
+import { chromium } from '../tools/node_modules/playwright-core/index.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encodeDib, packIco } from './ico.mjs';
@@ -52,7 +52,7 @@ for (const size of SIZES) {
   pngs[size] = png;
   frames.push({ size, data: PNG_FRAME.has(size) ? toBuf(png) : encodeDib(rgba, size) });
 }
-writeFileSync(resolve(here, 'icon.ico'), packIco(frames));
+writeFileSync(resolve(root, 'src-tauri/icons/icon.ico'), packIco(frames));
 
 const big = await render(page, svg, 1024, 1);
 writeFileSync(resolve(here, 'icon-1024.png'), toBuf(big.png));
@@ -71,9 +71,7 @@ const html = `<!doctype html><meta charset="utf-8"><style>
 </style><div class="strip dark">${strip}</div><div class="strip light">${strip}</div>`;
 const sheet = await browser.newPage({ viewport: { width: 900, height: 500 }, deviceScaleFactor: 2 });
 await sheet.setContent(html, { waitUntil: 'load' });
-const previewDir = resolve(root, 'docs/icon');
-mkdirSync(previewDir, { recursive: true });
-await sheet.screenshot({ path: resolve(previewDir, 'preview.png'), fullPage: true });
+await sheet.screenshot({ path: resolve(here, 'preview.png'), fullPage: true });
 
 await browser.close();
-console.log('wrote icon.ico (' + SIZES.join('/') + ')、icon-1024.png、docs/icon/preview.png');
+console.log('wrote src-tauri/icons/icon.ico (' + SIZES.join('/') + ')、ui/icon/icon-1024.png、ui/icon/preview.png');

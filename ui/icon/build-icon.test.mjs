@@ -12,7 +12,7 @@ test('icon.svg 是自包含的 1024 视图，且带 ambient / sh 标记', () => 
 });
 
 test('icon.ico 含六个尺寸帧，格式与位深正确', () => {
-  const frames = parseIco(readFileSync(new URL('./icon.ico', import.meta.url)));
+  const frames = parseIco(readFileSync(new URL('../../src-tauri/icons/icon.ico', import.meta.url)));
   assert.deepEqual(frames.map(f => f.size), [16, 24, 32, 48, 64, 256]);
   assert.deepEqual(frames.map(f => f.format), ['dib', 'dib', 'dib', 'dib', 'dib', 'png']);
   for (const f of frames) {

@@ -25,16 +25,16 @@
 
 | 文件 | 说明 |
 |---|---|
-| `src-tauri/icons/icon.svg` | 可编辑源文件（1024×1024 viewBox，纯矢量，无外部资源） |
-| `src-tauri/icons/icon-1024.png` | 由 SVG 渲染的 1024×1024 透明底 PNG |
-| `src-tauri/icons/icon.ico` | 替换现文件，含 16 / 24 / 32 / 48 / 64 / 256 六个尺寸帧，32 位 RGBA |
-| `docs/icon/preview.png` | 各尺寸在深色 / 浅色任务栏底上的预览拼图 |
+| `ui/icon/icon.svg` | 可编辑源文件（1024×1024 viewBox，纯矢量，无外部资源） |
+| `ui/icon/icon-1024.png` | 由 SVG 渲染的 1024×1024 透明底 PNG |
+| `src-tauri/icons/icon.ico` | 替换现文件，含 16 / 24 / 32 / 48 / 64 / 256 六个尺寸帧，32 位 RGBA；构建产物，Tauri 打包入口 |
+| `ui/icon/preview.png` | 各尺寸在深色 / 浅色任务栏底上的预览拼图 |
 
 `src-tauri/tauri.conf.json` 已指向 `icons/icon.ico`，无需改配置。
 
 ## 生成方式
 
-`src-tauri/icons/build-icon.mjs`（Node，零新增依赖）：
+`ui/icon/build-icon.mjs`（Node，零新增依赖）：
 
 1. 用 `ui/tools/node_modules/playwright-core` 里的 Chromium 把 `icon.svg` 渲染成各尺寸 PNG（2× 超采样后缩小）。
 2. 把各尺寸 PNG 打包成 `icon.ico`。
@@ -42,14 +42,14 @@
 
 尺寸 ≤ 32px 的帧去掉环境辉光与投影（只保留底板、牛角、音符），避免小尺寸下暗部发糊。
 
-`docs/icon/candidates/` 是选型过程的草图与对比图，定稿后删除，不进交付物。
+选型草图 `docs/icon/candidates/` 已在定稿后删除，不进交付物。
 
 ## 验收标准
 
 - `icon.ico` 含 16 / 24 / 32 / 48 / 64 / 256 六个尺寸帧，Windows 资源管理器与任务栏显示正常。
 - 32px 及以上能分辨「白色音符 + 红色牛角」；16px 至少能看出白色音符与一道红色。
 - 浅色与深色任务栏底上都有清晰边界（底板与背景不融成一团）。
-- 重新运行 `node src-tauri/icons/build-icon.mjs` 能从 `icon.svg` 重建出同样的 `icon.ico` 与 `icon-1024.png`。
+- 重新运行 `node ui/icon/build-icon.mjs` 能从 `icon.svg` 重建出同样的 `icon.ico` 与 `icon-1024.png`。
 
 ## 不做的事
 

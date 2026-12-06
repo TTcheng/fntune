@@ -38,6 +38,7 @@ Windows 桌面客户端，连接局域网 fnOS 上的飞牛音乐服务（`trim.
 ```
 FnTune/
 ├─ ui/                    # 设计稿（只读）：DESIGN.md / prototype / png / tools
+│  └─ icon/               # 应用图标源文件 icon.svg 与构建脚本；产物写到 src-tauri/icons/icon.ico
 ├─ client/                # 前端（零构建，静态文件）
 │  ├─ index.html          # 设计令牌 + 全部 CSS，从 ui/prototype 迁移
 │  ├─ app.js              # store + VIEWS[route]() + render()，从 ui/prototype 迁移
