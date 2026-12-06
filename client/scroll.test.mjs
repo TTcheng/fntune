@@ -39,7 +39,7 @@ test('列表页页头固定，只有条目区滚动', { skip }, async () => {
     assert.equal(home.split, false, '首页不应改成条目区滚动');
     assert.ok(home.scrollTop > 0, '首页仍应整页滚动');
 
-    // 表头与原型一致：不吸顶、不变色，随表格一起滚走
+    // 表头：未滚动透明；滚动后半透明吸顶，既不是实心黑底，也不会滚走
     const thBox = await page.evaluate(() => {
       go('library');
       const th = document.querySelector('#content .tbl th');
@@ -54,10 +54,13 @@ test('列表页页头固定，只有条目区滚动', { skip }, async () => {
     const thAfter = await page.evaluate(() => {
       const th = document.querySelector('#content .tbl th');
       const b = document.querySelector('#content .pbody').getBoundingClientRect();
-      return { bg: getComputedStyle(th).backgroundColor, top: Math.round(th.getBoundingClientRect().top), bodyTop: Math.round(b.top) };
+      return { bg: getComputedStyle(th).backgroundColor, bf: getComputedStyle(th).backdropFilter, top: Math.round(th.getBoundingClientRect().top), bodyTop: Math.round(b.top) };
     });
-    assert.equal(thAfter.bg, 'rgba(0, 0, 0, 0)', '滚动时表头不应变色');
-    assert.ok(thAfter.top < thAfter.bodyTop, '表头应随表格滚走，不能吸顶');
+    assert.equal(thAfter.top, thAfter.bodyTop, '表头应吸在条目区顶部');
+    const rgba = thAfter.bg.replace(/[^0-9.]+/g, ' ').trim().split(/\s+/).map(Number);
+    const alpha = rgba.length === 4 ? rgba[3] : 1;
+    assert.ok(alpha > 0 && alpha < 1, '滚动时表头应半透明，不能是实心黑底');
+    assert.notEqual(thAfter.bf, 'none', '滚动时表头应使用磨砂玻璃');
 
     for (const route of ['library', 'albums', 'artists', 'genres', 'settings', 'srvset']) {
       const box = await page.evaluate(route => {
