@@ -39,6 +39,21 @@ test('列表页页头固定，只有条目区滚动', { skip }, async () => {
     assert.equal(home.split, false, '首页不应改成条目区滚动');
     assert.ok(home.scrollTop > 0, '首页仍应整页滚动');
 
+    // 表头与原型一致：未滚动时透明，滚动后才铺底色挡住下面的行
+    const thBox = await page.evaluate(() => {
+      go('library');
+      const th = document.querySelector('#content .tbl th');
+      const b = document.querySelector('#content .pbody');
+      const r = b.getBoundingClientRect();
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + 100), bg: getComputedStyle(th).backgroundColor };
+    });
+    assert.equal(thBox.bg, 'rgba(0, 0, 0, 0)', '未滚动时表头应和原型一样透明');
+    await page.mouse.move(thBox.x, thBox.y);
+    await page.mouse.wheel(0, 300);
+    await page.waitForFunction(() => document.querySelector('#content .pbody.scrolled'));
+    const thBg = await page.evaluate(() => getComputedStyle(document.querySelector('#content .tbl th')).backgroundColor);
+    assert.notEqual(thBg, 'rgba(0, 0, 0, 0)', '滚动后表头需要底色，避免行从下面透出');
+
     for (const route of ['library', 'albums', 'artists', 'genres', 'settings', 'srvset']) {
       const box = await page.evaluate(route => {
         go(route);

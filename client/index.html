@@ -93,19 +93,19 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .page.split{display:flex;flex-direction:column;overflow:hidden;scrollbar-gutter:auto}
 .page.split>*{flex:none}
 .page.split>.pbody{flex:1;min-height:0}
-/* 页头与筛选保持原来给滚动条预留的宽度（10px），右侧按钮不会跟着条目区一起外扩 */
-.page.split>.page-head,.page.split>.dt-head,.page.split>.chips,.page.split>.tabs,.page.split>.note,.page.split>.sec,.page.split>.art-banner,.page.split>.art-row{margin-right:10px}
 .pbody{overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable}
 .pbody.sub{scrollbar-gutter:auto}
-/* 条目区贴到窗口右缘和下缘：滚动条位置、可见内容与原来整页滚动时一致 */
-.page.split .pbody:not(.sub){margin-right:-28px;margin-bottom:-24px;padding-right:28px;padding-bottom:24px}
-.pbody::-webkit-scrollbar{width:10px}
-.pbody::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:5px;border:3px solid transparent;background-clip:content-box}
-.pbody::-webkit-scrollbar-thumb:hover{background:var(--text-3);border:3px solid transparent;background-clip:content-box}
+/* 条目区贴到窗口右缘和下缘：滚动条落在右侧 28px 留白里，表格/页头宽度与原型一致 */
+.page.split .pbody:not(.sub){margin-right:-28px;margin-bottom:-24px;padding-right:18px;padding-bottom:24px}
+.pbody::-webkit-scrollbar,.set .pane::-webkit-scrollbar{width:10px}
+.pbody::-webkit-scrollbar-thumb,.set .pane::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:5px;border:3px solid transparent;background-clip:content-box}
+.pbody::-webkit-scrollbar-thumb:hover,.set .pane::-webkit-scrollbar-thumb:hover{background:var(--text-3);border:3px solid transparent;background-clip:content-box}
 /* 窗口化表格的占位行：只撑高度，不占视觉 */
 .vspacer td{padding:0;border:0}
-/* 表头吸在条目滚动区顶部（pbody 没有页内边距，top:0） */
-.pbody .tbl thead th{position:sticky;top:0;z-index:2;background:var(--bg)}
+/* 表头吸在条目滚动区顶部（pbody 没有页内边距，top:0）；未滚动时保持透明，和原型一致，
+   滚起来才铺底色挡住下面的行 */
+.pbody .tbl thead th{position:sticky;top:0;z-index:2}
+.pbody.scrolled .tbl thead th{background:var(--bg)}
 .win.bare .sidebar,.win.bare .playbar{display:none}
 /* ============ 交互原型补充样式 ============ */
 .win [data-act]{cursor:pointer}
@@ -351,7 +351,7 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .page.split .set{flex:1;min-height:0;height:auto}
 .set .menu{width:196px;flex:none}
 .set .menu .nav{height:38px}
-.set .pane{flex:1;min-width:0;overflow-y:auto;scrollbar-gutter:stable;margin-right:-28px;padding-right:28px}
+.set .pane{flex:1;min-width:0;overflow-y:auto;scrollbar-gutter:stable;margin-right:-28px;padding-right:18px}
 .card2{background:var(--glass);border:1px solid var(--line);border-radius:var(--r-l);padding:4px 16px;margin-bottom:14px}
 .row2{display:flex;align-items:center;gap:14px;min-height:52px;padding:10px 0;border-bottom:1px solid var(--line)}
 .row2:last-child{border-bottom:0}

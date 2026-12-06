@@ -164,6 +164,7 @@ document.addEventListener('scroll', e => {
   if (!state) return;
   state.top = el.scrollTop;
   state.h = el.clientHeight;
+  el.classList.toggle('scrolled', el.scrollTop > 0);
   const atEnd = state.top + state.h >= el.scrollHeight - 400;
   const shown = state.shown || GRID_BATCH;
   if (atEnd && state.gridSize > shown) {
@@ -386,7 +387,7 @@ VIEWS.folders = () => {
     </div>
   </div>
   <div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
-    <div class="page-head" style="margin-right:10px"><div><h1 style="font-size:20px;line-height:28px">${cur === '__cue' ? '整轨 CUE' : cur}</h1><p>/nas/music/${cur === '__cue' ? '整轨 CUE' : cur}</p></div>
+    <div class="page-head"><div><h1 style="font-size:20px;line-height:28px">${cur === '__cue' ? '整轨 CUE' : cur}</h1><p>/nas/music/${cur === '__cue' ? '整轨 CUE' : cur}</p></div>
       ${headActions(btn('在文件管理器打开', 'file', 'sm', 'toast', '已打开 NAS 文件管理器'), btn('播放全部', 'play', 'primary', 'playall', 'folder:' + cur))}</div>
     <div class="pbody" style="flex:1;min-height:0">${vtable(cur === '__cue' ? allSongs().filter(s => s.cue) : rows, { cover: true, size: true, markNow: true }, 'folders')}</div>
   </div>
@@ -869,6 +870,7 @@ function render() {
       page.dataset.vkey = view;
       const scrollEl = page.querySelector('.pbody:not(.sub)') || page;
       scrollEl.scrollTop = st.top;
+      scrollEl.classList.toggle('scrolled', scrollEl.scrollTop > 0);
       st.h = scrollEl.clientHeight;
     }
   } catch (e) {
