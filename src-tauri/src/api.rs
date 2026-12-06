@@ -14,12 +14,27 @@ const ALLOWED_PREFIXES: [&str; 16] = [
 ];
 const USER_AGENT: &str = "FnTune/0.1";
 
+#[derive(Clone)]
+pub(crate) struct Session {
+    pub(crate) client: reqwest::blocking::Client,
+    pub(crate) base: String,
+    pub(crate) token: String,
+}
+
 #[derive(Default)]
 pub struct AppState {
-    pub client: Mutex<Option<reqwest::blocking::Client>>,
-    pub base: Mutex<Option<String>>,
-    pub token: Mutex<Option<String>>,
-    pub device_id: Mutex<Option<String>>,
+    session: Mutex<Option<Session>>,
+    pub(crate) device_id: Mutex<Option<String>>,
+}
+
+impl AppState {
+    pub(crate) fn session(&self) -> Option<Session> {
+        self.session.lock().unwrap().clone()
+    }
+
+    fn replace_session(&self, session: Option<Session>) -> Option<Session> {
+        std::mem::replace(&mut *self.session.lock().unwrap(), session)
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -326,10 +341,7 @@ pub fn login(addr: String, username: String, password: String, state: State<AppS
     };
     save_persist(&persist);
 
-    let c = build_client_for(crate::tls::has_pinned_cert(), None)?;
-    *state.client.lock().unwrap() = Some(c);
-    *state.base.lock().unwrap() = Some(base);
-    *state.token.lock().unwrap() = Some(token);
+    state.replace_session(Some(Session { client, base, token }));
 
     Ok(LoginOk { user, server_name, server_version: "1.x".into() })
 }
@@ -359,10 +371,8 @@ pub fn restore_session(state: State<AppState>) -> SessionOk {
     match get_json(&client, &url, Some(&p.token)) {
         Ok(v) => match expect_code(&v) {
             Ok(data) => {
-                *state.client.lock().unwrap() = Some(client);
-                *state.base.lock().unwrap() = Some(p.base.clone());
-                *state.token.lock().unwrap() = Some(p.token.clone());
-                *state.device_id.lock().unwrap() = Some(p.device_id.clone());
+                *state.device_id.lock().unwrap() = Some(p.device_id);
+                state.replace_session(Some(Session { client, base: p.base, token: p.token }));
                 SessionOk {
                     ok: true,
                     user: Some(data.clone()),
@@ -372,6 +382,7 @@ pub fn restore_session(state: State<AppState>) -> SessionOk {
             }
             Err(e) => {
                 eprintln!("[restore] token rejected: {e}");
+                state.replace_session(None);
                 clear_persist();
                 SessionOk { ok: false, user: None, server_name: None, error: Some(e) }
             }
@@ -379,11 +390,8 @@ pub fn restore_session(state: State<AppState>) -> SessionOk {
         Err(e) => {
             eprintln!("[restore] network error: {e}");
             // 网络不通：保留持久化，允许离线打开（数据拉取会失败并提示）
-            let c2 = build_client_for(crate::tls::has_pinned_cert(), None).ok();
-            *state.client.lock().unwrap() = c2;
-            *state.base.lock().unwrap() = Some(p.base.clone());
-            *state.token.lock().unwrap() = Some(p.token.clone());
-            *state.device_id.lock().unwrap() = Some(p.device_id.clone());
+            *state.device_id.lock().unwrap() = Some(p.device_id);
+            state.replace_session(Some(Session { client, base: p.base, token: p.token }));
             SessionOk {
                 ok: true,
                 user: Some(json!({"name": p.user_name, "offline": true})),
@@ -397,18 +405,12 @@ pub fn restore_session(state: State<AppState>) -> SessionOk {
 /* ============ 命令：logout ============ */
 #[tauri::command]
 pub fn logout(state: State<AppState>) -> Result<(), String> {
-    if let (Some(client), Some(base), Some(token)) = (
-        state.client.lock().unwrap().clone(),
-        state.base.lock().unwrap().clone(),
-        state.token.lock().unwrap().clone(),
-    ) {
+    let session = state.replace_session(None);
+    clear_persist();
+    if let Some(Session { client, base, token }) = session {
         let url = format!("{base}{API_PREFIX}/user/logout");
         let _ = client.post(&url).header("Cookie", format!("music-token={token}")).send();
     }
-    clear_persist();
-    *state.client.lock().unwrap() = None;
-    *state.base.lock().unwrap() = None;
-    *state.token.lock().unwrap() = None;
     Ok(())
 }
 
@@ -432,15 +434,7 @@ pub fn api(
     state: State<AppState>,
 ) -> Result<Value, String> {
     validate_path(&path)?;
-    let (client, base, token) = {
-        let c = state.client.lock().unwrap();
-        let b = state.base.lock().unwrap();
-        let t = state.token.lock().unwrap();
-        match (c.clone(), b.clone(), t.clone()) {
-            (Some(c), Some(b), Some(t)) => (c, b, t),
-            _ => return Err("未连接服务器".into()),
-        }
-    };
+    let Session { client, base, token } = state.session().ok_or("未连接服务器")?;
     let mut url = format!("{base}{API_PREFIX}{path}");
     if let Some(Value::Object(map)) = query {
         let pairs: Vec<String> = map
@@ -529,10 +523,8 @@ pub fn adopt_token(
         }),
     };
     save_persist(&persist);
-    *state.client.lock().unwrap() = Some(client);
-    *state.base.lock().unwrap() = Some(base.to_string());
-    *state.token.lock().unwrap() = Some(token.to_string());
     *state.device_id.lock().unwrap() = Some(device_id.to_string());
+    state.replace_session(Some(Session { client, base: base.to_string(), token: token.to_string() }));
     Ok(())
 }
 
@@ -545,14 +537,6 @@ pub fn state_get() -> Option<PlaybackState> {
 #[tauri::command]
 pub fn state_set(pb: PlaybackState) {
     update_playback(pb);
-}
-
-/* ============ 供 media.rs 使用 ============ */
-pub fn session_parts(state: &AppState) -> Option<(reqwest::blocking::Client, String, String)> {
-    let c = state.client.lock().unwrap().clone()?;
-    let b = state.base.lock().unwrap().clone()?;
-    let t = state.token.lock().unwrap().clone()?;
-    Some((c, b, t))
 }
 
 fn urlencoding_lite(s: &str) -> String {
@@ -580,6 +564,26 @@ fn sha256_hex(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_replacement_preserves_existing_snapshot() {
+        let state = AppState::default();
+        let client = reqwest::blocking::Client::new();
+        let session = |base: &str, token: &str| Session {
+            client: client.clone(),
+            base: base.into(),
+            token: token.into(),
+        };
+
+        state.replace_session(Some(session("https://old.example", "fixture-old")));
+        let snapshot = state.session().unwrap();
+        state.replace_session(Some(session("https://new.example", "fixture-new")));
+        let current = state.replace_session(None).unwrap();
+
+        assert_eq!((snapshot.base.as_str(), snapshot.token.as_str()), ("https://old.example", "fixture-old"));
+        assert_eq!((current.base.as_str(), current.token.as_str()), ("https://new.example", "fixture-new"));
+        assert!(state.session().is_none());
+    }
 
     #[test]
     fn sha256_matches_login_format() {

@@ -7,6 +7,7 @@ const allSongs = () => SONGS.concat(Object.values(ALBUM_TRACKS).flat());
 const UNSCRAPED = new Set(['s4', 's7', 's12', 's15', 's20', 's21', 's23']);
 
 const store = {
+  libraryStatus: 'loading',
   route: 'home', nav: 'home', params: {}, overlay: null, bare: false, max: false,
   theme: 'dark', accent: 'red', online: true, conn: '局域网',
   now: 's0', playing: true, pos: 118, vol: 64, mute: false, mode: 'seq',
@@ -845,6 +846,7 @@ const SCREENS = ['design-system', 'home', 'library', 'albums', 'album', 'artist'
 const OVERLAYS = { palette: paletteHTML, tasks: tasksHTML, queue: drawerHTML, player: immersiveHTML, login: loginHTML, modal: modalHTML };
 
 function render() {
+  const libraryBlocked = FN.hasTauri && store.libraryStatus !== 'ready';
   const view = VIEWS[store.route] ? store.route : 'home';
   document.documentElement.dataset.theme = store.theme;
   document.documentElement.dataset.accent = store.accent;
@@ -852,13 +854,15 @@ function render() {
   $('#titlebar').innerHTML = titlebarHTML();
   $('#sidebar').innerHTML = sidebarHTML();
   try {
-    $('#content').innerHTML = VIEWS[view]();
+    $('#content').innerHTML = libraryBlocked
+      ? `<div class="page"><p>${({ loading: '正在加载音乐库…', unavailable: '音乐库暂不可用', 'signed-out': '请登录以访问音乐库' })[store.libraryStatus]}</p></div>`
+      : VIEWS[view]();
   } catch (e) {
     if (FN && FN.reportErr) FN.reportErr('RENDER_ERR view=' + view + ' ' + (e.message || e) + ' | ' + (e.stack || '').split('\n')[1]);
     $('#content').innerHTML = '<div class="page"><p>页面渲染失败：' + esc(e.message || e) + '</p></div>';
   }
   try {
-    $('#playbar').innerHTML = playbarHTML();
+    $('#playbar').innerHTML = libraryBlocked ? '' : playbarHTML();
   } catch (e) {
     if (FN && FN.reportErr) FN.reportErr('PLAYBAR_ERR ' + (e.message || e) + ' | ' + (e.stack || '').split('\n')[1]);
     $('#playbar').innerHTML = '';
@@ -913,7 +917,6 @@ function play(id) {
   else store.queue.unshift(id);
   store.now = id; store.pos = 0; store.playing = true;
   touchRecent(id);
-  FN.stopTranscode();
   loadLyricsFor(id);
   FN.updateMediaSession();
   FN.scheduleSave();
@@ -1056,14 +1059,15 @@ const ACT = {
   closeoverlay: () => { store.overlay = null; store.modal = null; rerender(); },
   scrim: () => { store.overlay = null; store.modal = null; store.ctx = null; rerender(); },
   playtoggle: () => {
+    if (FN.hasTauri && store.libraryStatus !== 'ready') return;
     if (FN.hasTauri && store.playing) FN.pauseReal(); else if (FN.hasTauri && songById(store.now)) FN.playReal(songById(store.now), store.pos);
     store.playing = !store.playing; FN.updateMediaSession(); FN.scheduleSave(); rerender();
   },
   play: a => { play(a); if (FN.hasTauri) { const s = songById(a); if (s) FN.playReal(s, 0); } rerender(); },
   qplay: a => { play(a); if (FN.hasTauri) { const s = songById(a); if (s) FN.playReal(s, 0); } rerender(); },
   playnext: a => { store.queue = store.queue.filter(x => x !== a); store.queue.unshift(a); toast('已设为下一首播放'); },
-  next: () => { next(false); if (FN.hasTauri) { const s = songById(store.now); if (s) FN.playReal(s, 0); } rerender(); },
-  prev: () => { prev(); if (FN.hasTauri) { const s = songById(store.now); if (s) FN.playReal(s, 0); } rerender(); },
+  next: () => { if (FN.hasTauri && store.libraryStatus !== 'ready') return; next(false); if (FN.hasTauri) { const s = songById(store.now); if (s) FN.playReal(s, 0); } rerender(); },
+  prev: () => { if (FN.hasTauri && store.libraryStatus !== 'ready') return; prev(); if (FN.hasTauri) { const s = songById(store.now); if (s) FN.playReal(s, 0); } rerender(); },
   mode: a => {
     const order = a === 'shuffle' ? ['shuffle', 'seq'] : ['loopall', 'loop1', 'seq'];
     store.mode = order[(order.indexOf(store.mode) + 1) % order.length];
@@ -1222,8 +1226,10 @@ const ACT = {
   setconn: a => { store.conn = a; store.online = a !== '离线'; rerender(); },
   reconnect: () => {
     if (!FN.hasTauri) { store.online = true; store.conn = '局域网'; toast('已重新连接 Demo-NAS'); return rerender(); }
-    store.online = true; store.conn = '连接中…'; rerender();
-    FN.hydrate().then(n => { store.conn = '已连接'; toast(`已重新连接，加载 ${n} 首`); rerender(); }).catch(e => { store.conn = '离线'; toast('重连失败：' + (e.message || e)); rerender(); });
+    if (store.libraryStatus === 'loading') return;
+    const request = FN.loadLibrary({ preservePlayback: true });
+    rerender();
+    request.then(n => toast(`已重新连接，加载 ${n} 首`), () => {}).finally(rerender);
   },
   login: () => { store.overlay = 'login'; rerender(); },
   logout: () => {
@@ -1267,7 +1273,9 @@ const ACT = {
       store.login.user = (r.user && r.user.name) || l.user;
       store.serverName = r.serverName || 'fnOS';
       toast('登录成功 · ' + store.login.user);
-      return FN.hydrate().then(n => { toast(`已加载 ${n} 首曲目`); rerender(); });
+      const request = FN.loadLibrary();
+      rerender();
+      return request.then(n => toast(`已加载 ${n} 首曲目`), () => {}).finally(rerender);
     }).catch(e => {
       store.loginBusy = false;
       const msg = (e && e.message) || String(e);
@@ -1397,7 +1405,7 @@ if (window.__TAURI__ && window.__TAURI__.core) {
     const w = window.__TAURI__.window.getCurrentWindow();
     if (a === 'min') await w.minimize();
     else if (a === 'max') await w.toggleMaximize();
-    else if (a === 'close') await w.close();
+    else if (a === 'close') { FN.pauseReal(); await w.close(); }
   };
 } else { window.__winCtl = () => {}; }
 
@@ -1495,9 +1503,9 @@ window.__FN_OAUTH_CODE = async function (code) {
     store.login.user = (data && data.user && data.user.name) || store.login.user;
     store.conn = '已连接'; store.online = true; store.overlay = null;
     toast('登录成功 · ' + store.login.user);
-    const n = await FN.hydrate();
-    toast(`已加载 ${n} 首曲目`);
+    const request = FN.loadLibrary();
     rerender();
+    await request.then(n => toast(`已加载 ${n} 首曲目`), () => {}).finally(rerender);
   } catch (e) {
     toast('授权失败：' + (e && e.message || e));
     rerender();
@@ -1522,5 +1530,5 @@ function boot() {
     FN.boot().then(shown => { if (shown) rerender(); FN.updateMediaSession(); });
   }
 }
-window.addEventListener('hashchange', boot);
+if (!FN.hasTauri) window.addEventListener('hashchange', boot);
 boot();

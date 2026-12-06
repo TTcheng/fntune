@@ -1,4 +1,4 @@
-use crate::api::{session_parts, AppState};
+use crate::api::{AppState, Session};
 use tauri::Manager;
 
 /// 注册 fnmedia:// 协议：WebView 里 <audio>/<img> 无法带 Cookie，
@@ -75,7 +75,7 @@ fn proxy(
             .body(Vec::new())
             .unwrap();
     }
-    let Some((client, base, token)) = session_parts(state) else {
+    let Some(Session { client, base, token }) = state.session() else {
         return simple_resp(401, "not connected", None, None);
     };
 

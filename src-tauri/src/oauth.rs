@@ -1,4 +1,4 @@
-use crate::api::AppState;
+use crate::api::{AppState, Session};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// NAS 账号 OAuth 登录
@@ -44,11 +44,9 @@ pub async fn oauth_start(
     // 未登录时没有会话，用地址临时构造一个客户端
     let (client, base) = {
         let st = app.state::<AppState>();
-        let c = st.client.lock().unwrap().clone();
-        let b = st.base.lock().unwrap().clone();
-        match (c, b) {
-            (Some(c), Some(b)) => (c, b),
-            _ => {
+        match st.session() {
+            Some(Session { client, base, .. }) => (client, base),
+            None => {
                 let base = crate::api::parse_base(&addr)?;
                 let c = crate::api::build_client_public()?;
                 (c, base)
@@ -131,11 +129,9 @@ pub async fn oauth_exchange(
 ) -> Result<serde_json::Value, String> {
     let (client, base) = {
         let st = app.state::<AppState>();
-        let c = st.client.lock().unwrap().clone();
-        let b = st.base.lock().unwrap().clone();
-        match (c, b) {
-            (Some(c), Some(b)) => (c, b),
-            _ => {
+        match st.session() {
+            Some(Session { client, base, .. }) => (client, base),
+            None => {
                 let base = crate::api::parse_base(&addr)?;
                 let c = crate::api::build_client_public()?;
                 (c, base)

@@ -7,7 +7,6 @@ mod secret;
 mod tls;
 
 use api::AppState;
-use std::sync::Mutex;
 use tauri::Manager;
 
 /// 把字符串安全地嵌入 JS 字面量
@@ -173,12 +172,7 @@ fn main() {
             }
             Ok(())
         })
-        .manage(AppState {
-            client: Mutex::new(None),
-            base: Mutex::new(None),
-            token: Mutex::new(None),
-            device_id: Mutex::new(None),
-        })
+        .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             api::probe,
             api::login,

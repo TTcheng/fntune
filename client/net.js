@@ -51,7 +51,11 @@ const FN = (() => {
   }
   const stripCoverPrefix = id => { const t = String(id || '').trim(); for (const p of ['track_', 'album_', 'artist_']) if (t.startsWith(p)) return t.slice(p.length) || null; return t || null; };
   const ENVELOPE_ERR = { 99999: '会话已过期，请重新登录', 120001: '登录状态无效，请重新登录' };
-  function envelopeError(code, msg) { return new Error(ENVELOPE_ERR[code] || msg || `请求失败（${code}）`); }
+  function envelopeError(code, msg) {
+    const error = new Error(ENVELOPE_ERR[code] || msg || `请求失败（${code}）`);
+    error.code = code;
+    return error;
+  }
   const fmtBitrate = bps => bps >= 1e6 ? (bps / 1e6).toFixed(1).replace(/\.0$/, '') + ' Mbps' : Math.round(bps / 1e3) + ' kbps';
   function qualityOf(spec) {
     if (!spec) return '';
@@ -143,7 +147,10 @@ const FN = (() => {
     return r; // {user:{name,...}, serverName, serverVersion}
   }
   async function restoreSession() { return invoke('restore_session'); }
-  async function logout() { return invoke('logout'); }
+  async function logout() {
+    await pauseReal();
+    return invoke('logout');
+  }
 
   /* ============ NAS 账号（OAuth）登录 ============ */
   async function oauthStart(addr) {
@@ -164,8 +171,7 @@ const FN = (() => {
     saveTimer = setTimeout(() => { savePlayback(); }, 1500);
   }
   async function savePlayback() {
-    if (!hasTauri) return;
-    const s = songById(store.now);
+    if (!hasTauri || store.libraryStatus !== 'ready') return;
     const pb = {
       queue: store.queue.slice(0, 200),
       current: store.now || '',
@@ -494,9 +500,8 @@ const FN = (() => {
     const s = SONGS[0];
     if (!s) return { err: 'no-track' };
     const guid = s.guid || s.id;
-    const r = await startTranscode(guid);
-    if (!transcode) return { err: 'transcode-failed', resp: r };
-    const ok = playHls(guid, 0);
+    const request = beginPlayback();
+    const ok = await startTranscode(guid, 0, request);
     return { ok, guid, hlsSupported: !!(window.Hls && window.Hls.isSupported()) };
   }
 
@@ -514,14 +519,14 @@ const FN = (() => {
     }
     return out;
   }
-  function rebuildDerived() {
+  function rebuildDerived(favIds, recent) {
     // 队列 / 收藏 / 最近：由灌入后的 SONGS 重建
     store.queue = SONGS.slice(0, 12).map(s => s.id);
     store.past = [];
     store.now = store.queue[0] || null;
     store.playing = false; store.pos = 0;
-    store.favs = new Set(FAV_IDS.filter(id => songById(id)));
-    store.recent = RECENT_RAW.filter(r => songById(r.id)).slice(0, 60);
+    store.favs = new Set(favIds.filter(id => songById(id)));
+    store.recent = recent.filter(r => songById(r.id)).slice(0, 60);
     store.resume = [];   // 由 restorePlayback() 从持久化状态填充
     store.playlists = store.playlists.filter(p => p.songs.every(id => songById(id)));
     store.users = [{ n: store.login.user, r: '当前用户', t: '', on: true }];
@@ -572,15 +577,15 @@ const FN = (() => {
       } catch (e) { reportErr('PLAYLIST_PREVIEW_ERR ' + (e.message || e)); }
     }
     /* 收藏/最近播放返回的是完整曲目对象（实测） */
-    window.FAV_IDS = favs.map(f => f && (f.track && f.track.guid || f.guid)).filter(Boolean);
-    window.RECENT_RAW = (history || []).map(h => {
+    const favIds = favs.map(f => f && (f.track && f.track.guid || f.guid)).filter(Boolean);
+    const recent = (history || []).map(h => {
       const t = h && (h.track || h);
       if (!t || !t.guid) return null;
       const ts = h.playedAt || h.createdAt;
       return { id: t.guid, at: ts ? new Date(ts * (ts > 1e12 ? 1 : 1000)).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '' };
     }).filter(Boolean);
     refill(LYRICS, []);
-    rebuildDerived();
+    rebuildDerived(favIds, recent);
     return SONGS.length;
   }
 
@@ -589,6 +594,7 @@ const FN = (() => {
 
   /* ============ 播放胶水 ============ */
   let audio = null, transcode = null, hbTimer = 0, hls = null;
+  let playbackRequest = 0, transcodeWork = Promise.resolve();
   const UNSUPPORTED = ['dsd', 'dts', 'dff', 'dsf', 'ape'];
   function playable(s) { return s && !UNSUPPORTED.includes((s.fmt || '').toLowerCase()); }
   function ensureAudio() {
@@ -617,69 +623,99 @@ const FN = (() => {
    * 因此要走 fnmedia:// 代理（代理注入 token），URL 形如：
    *   http://fnmedia.localhost/hls/<guid>/preset.m3u8
    */
-  async function startTranscode(guid) {
-    try {
-      const r = await POST('/track/transcode', { guid, output: { codec: 'flac', bitrate: 256 } });
+  function quitTranscode(guid) {
+    return POST('/track/transcode/quit', { guid }).catch(() => {});
+  }
+
+  function startTranscode(guid, at, request) {
+    // NAS 以 guid 标识任务。串行完成清理，避免旧任务的 quit 关闭同曲目的新任务。
+    const work = transcodeWork.then(async () => {
+      if (request !== playbackRequest) return false;
+      try {
+        await POST('/track/transcode', { guid, output: { codec: 'flac', bitrate: 256 } });
+      } catch (e) {
+        if (request === playbackRequest) toast('转码播放失败');
+        return false;
+      }
+      let attached = false;
+      if (request === playbackRequest) {
+        try { attached = playHls(guid, at, request); }
+        catch (e) { destroyHls(); toast('转码播放失败'); }
+      }
+      if (!attached) {
+        await quitTranscode(guid);
+        return false;
+      }
       transcode = guid;
-      clearInterval(hbTimer);
       hbTimer = setInterval(() => {
         POST('/track/transcode/heartbeat', { guid }).catch(() => {});
       }, 10000);
-      return r;
-    } catch (e) {
-      console.warn('transcode failed', e);
-      transcode = null;
-      return null;
+      return true;
+    });
+    transcodeWork = work.catch(() => {});
+    return work;
+  }
+
+  function destroyHls() {
+    const player = hls;
+    hls = null;
+    if (player) {
+      try { player.destroy(); } catch (e) { reportErr('HLS_DESTROY ' + e.message); }
     }
   }
-  async function stopTranscode() {
+
+  function stopTranscode() {
+    ++playbackRequest;
     clearInterval(hbTimer);
+    destroyHls();
     if (transcode) {
-      const g = transcode; transcode = null;
-      try { await POST('/track/transcode/quit', { guid: g }); } catch (e) {}
+      const guid = transcode;
+      transcode = null;
+      transcodeWork = transcodeWork.then(() => quitTranscode(guid));
     }
-    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+    return transcodeWork;
   }
+
+  function beginPlayback() {
+    stopTranscode();
+    return playbackRequest;
+  }
+
   /* 用 hls.js 播放转码流 */
-  function playHls(guid, at) {
+  function playHls(guid, at, request) {
     if (!window.Hls || !window.Hls.isSupported()) {
       toast('当前环境不支持 HLS 播放');
       return false;
     }
     const a = ensureAudio();
-    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
-    hls = new window.Hls({ lowLatencyMode: false, enableWorker: true });
+    const player = hls = new window.Hls({ lowLatencyMode: false, enableWorker: true });
     const url = `${MEDIA_ORIGIN}/hls/${encodeURIComponent(guid)}/preset.m3u8`;
-    hls.loadSource(url);
-    hls.attachMedia(a);
-    hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+    player.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (request !== playbackRequest || player !== hls) return;
       if (at) a.currentTime = at;
       a.play().catch(() => {});
     });
-    hls.on(window.Hls.Events.ERROR, (_e, data) => {
+    player.on(window.Hls.Events.ERROR, (_e, data) => {
+      if (request !== playbackRequest || player !== hls) return;
       if (data && data.fatal) {
-        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-        else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) player.startLoad();
+        else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) player.recoverMediaError();
         else toast('转码播放失败');
       }
     });
+    player.loadSource(url);
+    player.attachMedia(a);
     return true;
   }
   /* 真实播放：play/pause/seek/volume 由 app.js 的 ACT 调用 */
   function playReal(s, at) {
+    const request = beginPlayback();
     const a = ensureAudio();
     const guid = s.guid || s.id;
-    // 不支持的格式（DSD/DTS/APE…）→ 服务端转码 + HLS
     if (!playable(s)) {
-      const wantHls = `${MEDIA_ORIGIN}/hls/`;
-      if (!hls || a.getAttribute('src') !== wantHls) {
-        startTranscode(guid).then(() => { if (transcode) playHls(guid, at); });
-        return;
-      }
-      a.play().catch(() => {});
-      return;
+      a.pause();
+      return startTranscode(guid, at, request);
     }
-    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; stopTranscode(); }
     const want = mediaUrl(guid);
     // 同一曲目已预载：直接续播，不再重设 src（避免丢失缓冲与进度）
     if (a.src !== want && a.getAttribute('src') !== want) {
@@ -688,12 +724,14 @@ const FN = (() => {
     } else if (at != null && Math.abs(a.currentTime - at) > 1.5) {
       a.currentTime = at;
     }
-    a.play().catch(err => {
-      // 原生能解码但播放失败 → 也走转码
-      startTranscode(guid).then(() => { if (transcode) playHls(guid, at); });
+    return a.play().catch(() => {
+      if (request === playbackRequest) return startTranscode(guid, at, request);
     });
   }
-  function pauseReal() { if (audio) audio.pause(); }
+  function pauseReal() {
+    if (audio) audio.pause();
+    return stopTranscode();
+  }
   function seekReal(sec) { if (audio && Number.isFinite(+sec)) audio.currentTime = +sec; }
   function volumeReal(v, mute) { if (audio) audio.volume = mute ? 0 : v / 100; }
   function tickReal() { return audio && !audio.paused ? Math.round(audio.currentTime) : null; }
@@ -714,29 +752,63 @@ const FN = (() => {
   }
 
   /* ============ 启动 ============ */
+  async function loadLibrary({ preservePlayback = false } = {}) {
+    const saved = preservePlayback ? savePlayback() : null;
+    store.libraryStatus = 'loading';
+    store.conn = '连接中…';
+    try {
+      await saved;
+      await pauseReal();
+      store.playing = false;
+      // ponytail: retry the live catalog. Add an on-disk cache if offline browsing is needed.
+      const count = await hydrate();
+      await restorePlayback();
+      store.libraryStatus = 'ready';
+      store.online = true;
+      store.conn = '已连接';
+      store.hint = null;
+      return count;
+    } catch (e) {
+      store.online = false;
+      if (e.code === 99999 || e.code === 120001) {
+        store.libraryStatus = 'signed-out';
+        store.conn = '未登录';
+        store.overlay = 'login';
+        store.loginError = e.message;
+      } else {
+        store.libraryStatus = 'unavailable';
+        store.conn = '不可用';
+        store.hint = { text: '无法加载音乐库：' + e.message, act: 'reconnect', actText: '重试' };
+      }
+      throw e;
+    }
+  }
+
   async function boot() {
     if (!hasTauri) return false;
     reportErr('BOOT start selftest=' + (typeof selftestBatch2));
+    store.playing = false;
+    let sess;
     try {
-      const sess = await restoreSession();
-      if (!sess || !sess.ok) {
-        store.overlay = 'login';
-        store.loginError = sess && sess.error || '';
-        return true;
-      }
-      store.login.user = (sess.user && sess.user.name) || '用户';
-      store.serverName = sess.serverName || 'fnOS';
-      if (sess.error && sess.error.startsWith('offline')) store.hint = { text: sess.error };
-      await hydrate();
-      await restorePlayback();
-      reportErr('HYDRATE_OK');
-      return true;
+      sess = await restoreSession();
     } catch (e) {
-      reportErr('BOOT_ERR ' + (e.message || e));
+      sess = { ok: false, error: e.message || String(e) };
+    }
+    if (!sess || !sess.ok) {
+      store.libraryStatus = 'signed-out';
+      store.online = false;
+      store.conn = '未登录';
       store.overlay = 'login';
-      store.loginError = e.message || String(e);
+      store.loginError = sess && sess.error || '';
       return true;
     }
+    store.login.user = (sess.user && sess.user.name) || '用户';
+    store.serverName = sess.serverName || 'fnOS';
+    try {
+      await loadLibrary();
+      reportErr('HYDRATE_OK');
+    } catch (e) { reportErr('LIBRARY_ERR ' + (e.message || e)); }
+    return true;
   }
 
   /* 恢复上次播放状态：回到上次的曲目与位置，但保持暂停（不自动出声） */
@@ -790,11 +862,11 @@ const FN = (() => {
   window.addEventListener('unhandledrejection', e => reportErr('REJECT ' + (e.reason && e.reason.message || e.reason)));
   return {
     hasTauri, parseAddress, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum,
-    api, GET, POST, probe, login, restoreSession, logout, hydrate, rebuildDerived,
+    api, GET, POST, probe, login, restoreSession, logout, loadLibrary,
     mediaUrl, coverUrl, coverHTML, playReal, pauseReal, seekReal, volumeReal, tickReal,
     favToggle, boot, playable, fillLogin, reportErr, playbackState, savePlayback, loadPlayback, scheduleSave,
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
-  oauthStart, oauthExchange, startTranscode, stopTranscode, testTranscodePlay,
+  oauthStart, oauthExchange, testTranscodePlay,
   updateMediaSession, bindMediaSessionActions,
   fetchTasks, taskAction, triggerTask, authedDirs, authedDirSubs,
   playlistCreate, playlistEdit, playlistDelete, playlistAddTracks, playlistRemoveTracks,
