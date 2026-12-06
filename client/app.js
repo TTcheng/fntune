@@ -1274,9 +1274,10 @@ document.addEventListener('mousedown', e => {
   const bar = e.target.closest('[data-seek]');
   if (bar) {
     e.preventDefault();
-    const rect = () => bar.getBoundingClientRect();
+    const { left, width } = bar.getBoundingClientRect();
+    if (!width) return;
     const apply = ev => {
-      const r = rect(), p = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
+      const p = Math.max(0, Math.min(1, (ev.clientX - left) / width));
       if (bar.dataset.seek === 'vol') { store.vol = Math.round(p * 100); store.mute = false; if (FN.hasTauri) FN.volumeReal(store.vol, false); FN.scheduleSave(); }
       else { const s = songById(store.now); store.pos = Math.round(p * s.d); if (FN.hasTauri) FN.seekReal(store.pos); FN.scheduleSave(); }
       rerender();

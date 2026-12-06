@@ -12,6 +12,7 @@ return FN;`);
 function harness(invoke) {
   const players = [], audio = { plays: 0 };
   class Audio {
+    constructor() { audio.element = this; }
     addEventListener() {}
     getAttribute() { return this.src; }
     play() { audio.plays++; return Promise.resolve(); }
@@ -100,4 +101,22 @@ test('an explicitly expired session still opens the login form', async () => {
   await fn.boot();
   assert.equal(store.libraryStatus, 'signed-out');
   assert.equal(store.overlay, 'login');
+});
+
+
+test('volume and mute update audio, and saved zero volume survives restore without a track', async () => {
+  const { fn, store, audio } = harness(async (cmd) => {
+    if (cmd === 'state_get') return { current: 'missing-track', volume: 0 };
+    if (cmd === 'api') return ok({ list: [], total: 0 });
+  });
+  await fn.playReal({ id: 'A', fmt: 'flac' }, 0);
+  fn.volumeReal(25, false);
+  assert.equal(audio.element.volume, 0.25);
+  fn.volumeReal(25, true);
+  assert.equal(audio.element.volume, 0);
+  fn.volumeReal(25, false);
+  assert.equal(audio.element.volume, 0.25);
+  await fn.loadLibrary();
+  assert.equal(store.vol, 0);
+  assert.equal(audio.element.volume, 0);
 });

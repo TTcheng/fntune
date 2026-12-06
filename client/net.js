@@ -769,7 +769,13 @@ const FN = (() => {
   /* 恢复上次播放状态：回到上次的曲目与位置，但保持暂停（不自动出声） */
   async function restorePlayback() {
     const pb = await loadPlayback();
-    if (!pb || !pb.current) return false;
+    if (!pb) return false;
+    if (Number.isFinite(pb.volume)) {
+      store.vol = Math.round(Math.max(0, Math.min(1, pb.volume)) * 100);
+      store.mute = false;
+      volumeReal(store.vol, false);
+    }
+    if (!pb.current) return false;
     const s = songById(pb.current);
     if (!s) return false;
     // 队列：过滤掉已不存在的 guid
@@ -780,8 +786,6 @@ const FN = (() => {
     store.pos = Math.max(0, Math.min(pb.position || 0, Math.max(0, s.d - 1)));
     store.playing = false;          // 恢复后处于暂停
     if (pb.mode && MODES[pb.mode]) store.mode = pb.mode;
-    if (typeof pb.volume === 'number' && pb.volume > 0) store.vol = Math.round(pb.volume * 100);
-    store.mute = false;
     // 首页「继续播放」显示上次那首
     store.resume = [[pb.current, store.pos]];
     // 预载媒体元数据（不播放），让进度条/时长可用
