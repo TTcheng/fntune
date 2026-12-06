@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34303f"/>
+      <stop offset="1" stop-color="#15121b"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".30"/>
+      <stop offset=".4" stop-color="#fff" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".12"/>
+    </linearGradient>
+    <linearGradient id="horn" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#e0303f"/>
+      <stop offset="1" stop-color="#ff8a95"/>
+    </linearGradient>
+    <linearGradient id="note" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6e3ef"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="90"/>
+    </filter>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000" flood-opacity=".5"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="url(#plate)"/>
+  <g id="ambient">
+    <ellipse cx="620" cy="380" rx="340" ry="220" fill="#ff4d5e" opacity=".30" filter="url(#glow)"/>
+  </g>
+  <g filter="url(#sh)">
+    <!-- 左角：向外再向上 -->
+    <path d="M470,430 C388,430 306,382 272,304 C254,262 248,220 254,178 C296,236 352,282 414,304 C436,312 454,316 470,316 Z" fill="url(#horn)"/>
+    <!-- 右角作符尾 -->
+    <path d="M530,236 C640,246 770,330 800,480 C804,540 792,600 764,650 C752,560 716,480 650,430 C606,398 566,386 530,386 Z" fill="url(#horn)"/>
+    <!-- 音符 -->
+    <g fill="url(#note)">
+      <ellipse cx="392" cy="760" rx="132" ry="102" transform="rotate(-20 392 760)"/>
+      <rect x="470" y="226" width="60" height="540" rx="16"/>
+    </g>
+  </g>
+  <rect x="5" y="5" width="1014" height="1014" rx="223" fill="none" stroke="url(#rim)" stroke-width="10"/>
+</svg>
