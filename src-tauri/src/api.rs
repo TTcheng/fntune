@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 
 pub const API_PREFIX: &str = "/music/api/v1";
-const ALLOWED_PREFIXES: [&str; 16] = [
+const ALLOWED_PREFIXES: [&str; 15] = [
     "/album", "/artist", "/track", "/lyric", "/playlist", "/favorite-track", "/play-history",
-    "/folder-view", "/genre", "/search", "/user", "/settings", "/sys", "/task", "/static",
+    "/folder-view", "/genre", "/search", "/user", "/settings", "/sys", "/static",
     "/app-center",
 ];
 const USER_AGENT: &str = "FnTune/0.1";
@@ -613,7 +613,9 @@ mod tests {
         assert!(validate_path("/track/list").is_ok());
         assert!(validate_path("/favorite-track/create").is_ok());
         assert!(validate_path("/playlist/add-track").is_ok());
-        assert!(validate_path("/task/cancel").is_ok());
+        assert!(validate_path("/task/list").is_err());
+        assert!(validate_path("/task/cancel").is_err());
+        assert!(validate_path("/task/retry").is_err());
         // 音乐库目录（授权目录）需要 app-center 前缀
         assert!(validate_path("/app-center/authed-dir/list").is_ok());
         assert!(validate_path("/track/../user/me").is_err());

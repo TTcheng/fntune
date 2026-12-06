@@ -91,12 +91,6 @@ fn e2e_auto_login(handle: tauri::AppHandle) {
         if let Some(w) = handle.get_webview_window("main") {
             let _ = w.eval(layout);
         }
-        // 打开任务面板
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        let tk = "try{var b=[].slice.call(document.querySelectorAll('[data-act=\"overlay\"]')).find(function(e){return e.dataset.arg==='tasks';});if(b){b.click();setTimeout(function(){var c=document.querySelector('#win .tasks');FN.reportErr('E2E tasks '+JSON.stringify({has:!!c,txt:c?c.textContent.slice(0,120):''}));},1200);}else{FN.reportErr('E2E tasks no-btn');}}catch(e){FN.reportErr('E2E tasks err '+e);}";
-        if let Some(w) = handle.get_webview_window("main") {
-            let _ = w.eval(tk);
-        }
         // 转码播放测试：强制走服务端转码 + fMP4 HLS + hls.js
         std::thread::sleep(std::time::Duration::from_secs(2));
         let hls = "try{FN.reportErr('E2E hls-start '+JSON.stringify(FN.testTranscodePlay()));}catch(e){FN.reportErr('E2E hls-err '+e);}";

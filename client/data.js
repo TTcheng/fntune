@@ -13,7 +13,6 @@ const IC = {
   settings:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   users:'<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.6-3 2.9-4.6 5.5-4.6s4.9 1.6 5.5 4.6"/><path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17 14.8c1.7.6 3 2 3.5 4.2"/>',
   server:'<rect x="3.5" y="4.5" width="17" height="6" rx="1.8"/><rect x="3.5" y="13.5" width="17" height="6" rx="1.8"/><path d="M7 7.5h.01M7 16.5h.01"/>',
-  tasks:'<rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M7.5 9.5l1.4 1.4 2.4-2.4M7.5 15.5l1.4 1.4 2.4-2.4M14.5 9.5h2.5M14.5 15.5h2.5"/>',
   download:'<path d="M12 4v10.5M7.5 11l4.5 4.5 4.5-4.5M4.5 19.5h15"/>',
   play:'<path d="M7.5 4.5v15l12-7.5z"/>',
   pause:'<path d="M8.5 4.5v15M15.5 4.5v15"/>',

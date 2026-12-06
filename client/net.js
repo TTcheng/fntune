@@ -265,49 +265,6 @@ const FN = (() => {
     }
   }
 
-  /* ============ 任务 ============ */
-  /* 服务端任务：/task/list → [{id,type,name,total,successCount,failCount,done,retryable,canceled,...}] */
-  async function fetchTasks() {
-    if (!hasTauri) return [];
-    try {
-      const d = await GET('/task/list');
-      return (d && d.list) || [];
-    } catch (e) {
-      return [];
-    }
-  }
-  /* 取消 / 重试任务 */
-  async function taskAction(id, action) {
-    if (!hasTauri) return false;
-    const path = action === 'cancel' ? '/task/cancel' : action === 'retry' ? '/task/retry' : null;
-    if (!path) return false;
-    try {
-      await POST(path, { id });
-      return true;
-    } catch (e) {
-      reportErr('TASK_ACTION_ERR ' + action + ' ' + (e.message || e));
-      return false;
-    }
-  }
-  /* 触发扫描 / 刮削 / 重建索引 */
-  async function triggerTask(kind) {
-    if (!hasTauri) return false;
-    const map = {
-      scan: ['/shared-library/scan-all', {}],
-      reconnect: ['/shared-library/reconnect', {}],
-      scrape: ['/search/index/rebuild', {}]
-    };
-    const [path, body] = map[kind] || [];
-    if (!path) return false;
-    try {
-      await POST(path, body);
-      return true;
-    } catch (e) {
-      reportErr('TRIGGER_ERR ' + kind + ' ' + (e.message || e));
-      return false;
-    }
-  }
-
   /* ============ 详情数据（按需拉取，带缓存） ============ */
   const detailCache = new Map();
   async function detail(kind, guid, fetcher) {
@@ -474,11 +431,10 @@ const FN = (() => {
     }
   }
 
-  /* E2E 自检：第二批功能（任务 / 授权目录 / 歌单写操作） */
+  /* E2E 自检：第二批功能（授权目录 / 歌单写操作） */
   async function selftestBatch2() {
-    const out = { tasks: [], dirs: [], subCount: 0, pl: null, err: null };
+    const out = { dirs: [], subCount: 0, pl: null, err: null };
     try {
-      out.tasks = await fetchTasks();
       out.dirs = await authedDirs();
       if (out.dirs[0]) out.subCount = (await authedDirSubs(out.dirs[0].path)).length;
       // 歌单写操作全链路
@@ -530,7 +486,6 @@ const FN = (() => {
     store.resume = [];   // 由 restorePlayback() 从持久化状态填充
     store.playlists = store.playlists.filter(p => p.songs.every(id => songById(id)));
     store.users = [{ n: store.login.user, r: '当前用户', t: '', on: true }];
-    store.tasks = [];    // 演示用假任务清掉，改由服务端 /task/list 提供
   }
   async function hydrate() {
     const [tracks, albums, artists, genres, favs, history, pls] = await Promise.all([
@@ -868,7 +823,7 @@ const FN = (() => {
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
   oauthStart, oauthExchange, testTranscodePlay,
   updateMediaSession, bindMediaSessionActions,
-  fetchTasks, taskAction, triggerTask, authedDirs, authedDirSubs,
+  authedDirs, authedDirSubs,
   playlistCreate, playlistEdit, playlistDelete, playlistAddTracks, playlistRemoveTracks,
   selftestBatch2,
   getState: () => ({ now: store.now, pos: store.pos, playing: store.playing, queue: store.queue.length, vol: store.vol, mode: store.mode })

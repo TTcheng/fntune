@@ -35,7 +35,6 @@
 | **服务端搜索** | `/search/track\|album\|artist\|playlist` 四 tab + 关键词高亮 + 搜索历史 |
 | **风格详情** | `/genre/detail` + `/track/genre-detail/list` |
 | **系统媒体控制** | `navigator.mediaSession`（metadata / playbackState / 位置 / 播放键动作绑定） |
-| **任务面板真实进度** | `/task/list` 轮询（5s）+ 取消/重试；已实测 task.type = `fileScan` |
 | **音乐库管理** | `/app-center/authed-dir/list` + `/sub/list?parent=` 子目录浏览（**仅 admin 可见**，member 显示"仅管理员账号可见"提示） |
 | 播放位置预载（不自动出声） | `load()` + `loadedmetadata` 后 seek，仅取元数据 |
 | 打包（NSIS 安装包） | `FnTune_0.1.0_x64-setup.exe` 2.31 MB；`fntune.exe` 9.61 MB（含 hls.js） |
@@ -104,12 +103,12 @@
 
 | # | 功能 | 现状 | 服务端端点 |
 |---|---|---|---|
-| 25 | 刮削 / 校正元数据任务 | 已接入 `/search/index/rebuild`（与索引重建共用触发端点），未区分独立触发 | 刮削 / 校正的专用触发端点（未逆向到） |
+| 25 | 刮削 / 校正元数据任务 | 未接入 | 刮削 / 校正的专用触发端点（未逆向到） |
 | 26 | 用户管理 | mock（`/user/list` 已验可用，未接 UI） | `/user/list|create|edit|delete` |
 | 27 | 共享库管理 | 无 | `/shared-library/*` |
-| 28 | 下载到本地 | mock 任务 | `/download/track/*` |
-| 29 | 歌词下载任务 | mock 任务 | 歌词下载触发端点（未逆向到） |
-| 30 | 服务器设置（转码 / 缓存 / 队列） | mock | `/settings/server`（已验可用）、`/task/*` |
+| 28 | 下载到本地 | 未接入 | `/download/track/*` |
+| 29 | 歌词下载任务 | 未接入 | 歌词下载触发端点（未逆向到） |
+| 30 | 服务器设置（转码 / 缓存 / 队列） | mock | `/settings/server`（已验可用） |
 
 > **写操作裁剪说明**：v1 只接了**歌单**这一类写操作（增删改 + 加曲目，均带失败回滚）。
 > 其余写操作未接，避免在缺少幂等与回滚设计时造成数据丢失。
@@ -148,7 +147,6 @@
 
 | 项 | 状态 |
 |---|---|
-| 任务面板真实进度 | ✅ `/task/list` 轮询 + 取消/重试 |
 | 音乐库管理（授权目录 + 子目录） | ✅ 仅 admin 可见，member 有明确提示 |
 | 歌单写操作 | ✅ create/edit/delete/add-track/remove-track + 失败回滚 |
 | TLS 严格模式 + 指纹展示 | ✅（自动 TOFU 降级为「严格模式 + 指纹展示」，原因见 §7-31） |
@@ -194,7 +192,7 @@
 |---|---|---|
 | Rust 单元测试 | `src-tauri/src/{api,oauth,media,tls,secret}.rs` | 12（SHA-256 向量、地址归一化、地址拒绝、路径白名单、OAuth URL 生成、OAuth code 提取、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别） |
 | 前端纯函数测试 | `client/net.test.mjs` | 10（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2） |
-| 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 任务/目录/歌单写操作自检 |
+| 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
 
 ### 开发注意

@@ -25,7 +25,6 @@ Windows 桌面客户端，连接局域网 fnOS 上的飞牛音乐服务（`trim.
 | 专辑 / 歌手 / 歌单 / 风格 详情 | ✅ | `/album|artist|playlist|genre/detail` + 对应 `track/*-detail/list` |
 | 服务端搜索 | ✅ | `/search/track\|album\|artist\|playlist` 四 tab |
 | 歌单写操作 | ✅ | create / edit / delete / add-track / remove-track，失败回滚 |
-| 任务面板 | ✅ | `/task/list` 轮询 + 取消/重试 |
 | 音乐库管理 | ✅ | `/app-center/authed-dir/list` + 子目录浏览（仅 admin 可见） |
 | 会话持久化 | ✅ | 重启后 `HYDRATE_OK`，无需重新登录 |
 | 播放状态持久化 | ✅ | 重启回到上次曲目与位置（实测 37s），**默认暂停**，不弹窗 |

@@ -27,15 +27,8 @@ const store = {
     tab: '外观', theme: 'dark', accent: 'red', glass: true, anim: true, lang: '简体中文',
     spectrum: '常规', specColor: '跟随主题色', eq: true, eqPreset: '流行', eqBands: EQ_BANDS.slice(),
     quality: '高品质', trans: 'FLAC', loudness: false, cache: true,
-    lrcOffset: 0, lrcSize: 19, lrcTr: false, lrcAuto: true, autoCache: 1, bitrate: '原档'
+    lrcOffset: 0, lrcSize: 19, lrcTr: false, autoCache: 1, bitrate: '原档'
   },
-  tasks: [
-    { id: 't1', icon: 'scan', n: '扫描音乐库文件', st: '正在扫描 /nas/music/现场录音', pc: 64, sub: '已完成 1,942 / 3,036', state: 'run' },
-    { id: 't2', icon: 'sparkle', n: '刮削元数据', st: '正在匹配封面与专辑信息', pc: 31, sub: '已完成 262 / 845', state: 'run' },
-    { id: 't3', icon: 'download', n: '下载歌词', st: '已下载 128 首，失败 4 首', pc: 100, sub: '已完成 128 / 132', state: 'err' },
-    { id: 't4', icon: 'refresh', n: '校正元数据', st: '已完成', pc: 100, sub: '已完成 96 / 96', state: 'done' },
-    { id: 't5', icon: 'cd', n: '下载到本地', st: '落日飞行 · 城市漫游指南', pc: 0, sub: '等待中 · 队列第 2 个', state: 'wait' }
-  ],
   pal: { q: '', sel: 0 }, ctx: null, modal: null, lrcIdx: -1, lyrics: { main: [], trans: [] },
   detail: { album: null, artist: null, playlist: null, genre: null },
   searchResult: null, searchBusy: false,
@@ -46,20 +39,17 @@ const store = {
 
 /* ============ 骨架：标题栏 / 侧栏 / 播放条 ============ */
 const NAV_MAIN = [['home', '首页', 'home'], ['library', '音乐库', 'library'], ['albums', '专辑', 'album'], ['artists', '歌手', 'artist'], ['genres', '风格', 'genre'], ['folders', '文件夹', 'folder'], ['favorites', '收藏', 'heart'], ['playlists', '歌单', 'playlist'], ['recent', '最近', 'clock']];
-const NAV_SYS = [['search', '搜索', 'search'], ['tasks', '任务', 'tasks'], ['settings', '设置', 'settings']];
+const NAV_SYS = [['search', '搜索', 'search'], ['settings', '设置', 'settings']];
 const NAV_SRV = [['musicset', '音乐库管理', 'server'], ['users', '用户管理', 'users'], ['srvset', '服务器设置', 'server']];
 const navCount = id => ({ library: SONGS.length.toLocaleString(), albums: ALBUMS.length, artists: ARTISTS.length, genres: GENRES.length, folders: store.folders.length + 3, favorites: store.favs.size, playlists: store.playlists.length, recent: store.recent.length }[id]);
 
 function titlebarHTML() {
-  const running = store.tasks.filter(t => t.state === 'run' || t.state === 'wait').length;
   return `
   <span class="tb-logo" data-act="nav" data-arg="home" title="飞牛音乐">${ic('note', 12, 'stroke-width="2.2"')}</span>
   <span class="tb-title">飞牛音乐</span>
   <span class="tb-server" data-act="srv" title="服务器连接">${store.online ? '<span class="dot"></span>' : '<span class="dot" style="background:#ffb454;box-shadow:0 0 0 3px rgba(255,180,84,.18)"></span>'}${esc(store.serverName || 'Demo-NAS')} · ${esc(store.conn)}</span>
   <label class="tb-search${store.route === 'search' ? ' focus' : ''}">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" value="${esc(store.search.q)}" autocomplete="off" spellcheck="false"><kbd>Ctrl F</kbd></label>
   <div class="tb-right">
-    <span class="tb-btn" data-act="overlay" data-arg="tasks" title="任务">${ic('tasks', 17)}${running ? `<span class="badge num">${running}</span>` : ''}</span>
-    <span class="tb-btn" data-act="downloads" title="下载">${ic('download', 17)}</span>
     <span class="tb-btn" data-act="nav" data-arg="settings" title="设置">${ic('settings', 17)}</span>
     <span class="wc" data-act="win" data-arg="min" title="最小化">${ic('min', 14)}</span>
     <span class="wc" data-act="win" data-arg="max" title="最大化">${ic(store.max ? 'restore' : 'max', 14)}</span>
@@ -68,7 +58,7 @@ function titlebarHTML() {
 }
 function sidebarHTML() {
   const nav = list => list.map(([id, t, icon]) => {
-    const cnt = id === 'tasks' ? '' : navCount(id);
+    const cnt = navCount(id);
     return `<div class="nav${store.nav === id ? ' on' : ''}" data-act="nav" data-arg="${id}">${ic(icon, 18)}<span>${t}</span>${cnt ? `<span class="cnt num">${cnt}</span>` : ''}</div>`;
   }).join('');
   return `
@@ -214,7 +204,7 @@ VIEWS.library = () => `
     ${[['全部', allSongs().length], ['无损', allSongs().filter(s => ['FLAC', 'WAV', 'DSD'].includes(s.fmt)).length], ['Hi-Res', allSongs().filter(s => /24bit|DSD/.test(s.q)).length], ['整轨 CUE', allSongs().filter(s => s.cue).length], ['未刮削', UNSCRAPED.size], ['DSD', allSongs().filter(s => s.fmt === 'DSD').length]].map(([t, n]) => chip(t, n, store.lib.chip === t, 'libchip', t)).join('')}
   </div>
   ${songTable(libRows().slice(0, 13), { cover: true, size: true, select: store.ms, markNow: true, sortKey: store.lib.sort === 'default' ? 'title' : store.lib.sort })}
-  ${store.ms ? `<div class="msbar"><span class="n">已选 ${store.sel.size} 首</span>${btn('播放', 'play', 'sm primary', 'msplay')}${btn('加入播放列表', 'queue', 'sm', 'msqueue')}${btn('添加到歌单', 'playlist', 'sm', 'mspl')}${btn('收藏', 'heart', 'sm', 'msfav')}<span class="sep"></span>${btn('下载', 'download', 'sm', 'msdl')}<span class="ib" style="width:28px;height:28px" data-act="ms">${ic('x', 16)}</span></div>` : ''}
+  ${store.ms ? `<div class="msbar"><span class="n">已选 ${store.sel.size} 首</span>${btn('播放', 'play', 'sm primary', 'msplay')}${btn('加入播放列表', 'queue', 'sm', 'msqueue')}${btn('添加到歌单', 'playlist', 'sm', 'mspl')}${btn('收藏', 'heart', 'sm', 'msfav')}<span class="ib" style="width:28px;height:28px" data-act="ms">${ic('x', 16)}</span></div>` : ''}
 </div>`;
 
 VIEWS.albums = () => {
@@ -244,7 +234,7 @@ VIEWS.album = () => {
   <div class="dt-head">${albumCover(a, 196, 16)}
     <div class="dt-meta"><div class="eyebrow">专辑</div><h1>${esc(a.t)}</h1>
       <div class="chips"><span class="tag" data-act="open-artist" data-arg="${esc(a.a)}">${esc(a.a)}</span>${a.y ? `<span class="tag num">${a.y}</span>` : ''}<span class="tag num">${tracks.length} 首</span>${a.fmt ? `<span class="tag">${a.fmt}</span>` : ''}${a.q ? `<span class="tag accent num">${a.q}</span>` : ''}</div>
-      <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'al:' + a.id)}${btn('加入播放列表', 'queue', '', 'queueadd', 'al:' + a.id)}${btn('添加到歌单', 'playlist', '', 'addpl', 'al:' + a.id)}${btn('下载', 'download', '', 'dl', 'al:' + a.id)}<span class="ib heart${fav ? ' on' : ''}" data-act="fav" data-arg="${a.id}" title="收藏专辑">${ic('heart', 18)}</span><span class="ib" data-act="more" data-arg="${a.id}" title="更多">${ic('more', 18)}</span></div>
+      <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'al:' + a.id)}${btn('加入播放列表', 'queue', '', 'queueadd', 'al:' + a.id)}${btn('添加到歌单', 'playlist', '', 'addpl', 'al:' + a.id)}<span class="ib heart${fav ? ' on' : ''}" data-act="fav" data-arg="${a.id}" title="收藏专辑">${ic('heart', 18)}</span><span class="ib" data-act="more" data-arg="${a.id}" title="更多">${ic('more', 18)}</span></div>
     </div></div>
   ${tracks.some(t => t.cue) ? `<div class="note">${ic('cd', 16)}该专辑含整轨 CUE 文件，已自动识别并拆分为 ${tracks.length} 个分轨。<span class="btn sm ghost" style="margin-left:auto;height:26px" data-act="toast" data-arg="已打开 CUE 拆分预览">查看</span></div>` : ''}
   ${songTable(tracks, { cover: false, markNow: true })}
@@ -275,7 +265,7 @@ VIEWS.artist = () => {
   <div class="art-row"><div class="art-av" style="--c1:${ar.pal[0]};--c3:${ar.pal[1]}">${ar.name[0]}</div>
     <div style="padding-bottom:6px"><div class="eyebrow">歌手</div><h1 style="font-size:32px;line-height:42px;font-weight:700;margin:4px 0 8px">${ar.name}</h1>
       <div style="font-size:13px;color:var(--text-2)">${ar.songs} 首歌 · ${ar.albums} 张专辑 · ${ar.bio}</div></div>
-    <div class="head-actions" style="padding-bottom:6px">${btn('播放全部', 'play', 'primary', 'playall', 'ar:' + ar.id)}${btn(following ? '已关注' : '关注', following ? 'check' : 'plus', '', 'follow', ar.id)}${btn('下载', 'download', '', 'dl', 'ar:' + ar.id)}</div>
+    <div class="head-actions" style="padding-bottom:6px">${btn('播放全部', 'play', 'primary', 'playall', 'ar:' + ar.id)}${btn(following ? '已关注' : '关注', following ? 'check' : 'plus', '', 'follow', ar.id)}</div>
   </div>
   <div class="tabs">${['歌曲', '专辑', '简介'].map(t => `<span class="${tab === t ? 'on' : ''}" data-act="artisttab" data-arg="${t}">${t}</span>`).join('')}</div>
   ${tab === '歌曲' ? `<div style="display:flex;gap:24px;margin-top:12px">
@@ -284,7 +274,7 @@ VIEWS.artist = () => {
         <div class="grid" style="grid-template-columns:repeat(2,1fr)">${albums.slice(0, 4).map(albumCell).join('')}</div></div>
     </div>`
     : tab === '专辑' ? `<div class="grid" style="grid-template-columns:repeat(5,1fr);margin-top:14px">${albums.map(albumCell).join('')}</div>`
-      : `<div class="card2" style="margin-top:14px;padding:18px 20px"><div style="font-size:13.5px;line-height:24px;color:var(--text-2)">${ar.name}，${ar.bio}。作品收录于飞牛音乐 NAS 音乐库，共 ${ar.albums} 张专辑、${ar.songs} 首歌曲。封面、歌词与艺人信息由刮削任务自动补全，可在「音乐库管理」中重新刮削。</div></div>`}
+      : `<div class="card2" style="margin-top:14px;padding:18px 20px"><div style="font-size:13.5px;line-height:24px;color:var(--text-2)">${ar.name}，${ar.bio}。作品收录于飞牛音乐 NAS 音乐库，共 ${ar.albums} 张专辑、${ar.songs} 首歌曲。封面、歌词与艺人信息由刮削任务自动补全。</div></div>`}
 </div>`;
 };
 
@@ -329,13 +319,12 @@ VIEWS.folders = () => {
       <div class="tr-node on">${ic('folder', 16)}<span>${store.folderRoot}</span><b class="num">${allSongs().length}</b></div>
       ${store.folders.map(([n, c, p]) => `<div class="tr-node${cur === n ? ' on' : ''}" style="padding-left:26px" data-act="folder" data-arg="${esc(n)}">${ic('folder', 16)}<span>${n}</span><b class="num">${c}</b></div>`).join('')}
       <div class="tr-node" style="padding-left:26px" data-act="folder" data-arg="__cue">${ic('cd', 16)}<span>整轨 CUE</span><b class="num">18</b></div>
-      <div class="tr-node" style="padding-left:26px" data-act="folder" data-arg="__dl">${ic('download', 16)}<span>本地下载</span><b class="num">${store.tasks.filter(t => t.icon === 'cd').length}</b></div>
     </div>
   </div>
   <div style="flex:1;min-width:0">
-    <div class="page-head"><div><h1 style="font-size:20px;line-height:28px">${cur === '__cue' ? '整轨 CUE' : cur === '__dl' ? '本地下载' : cur}</h1><p>/nas/music/${cur === '__cue' ? '整轨 CUE' : cur === '__dl' ? '下载' : cur}</p></div>
-      ${headActions(btn('扫描此目录', 'scan', 'sm', 'scan'), btn('在文件管理器打开', 'file', 'sm', 'toast', '已打开 NAS 文件管理器'), btn('播放全部', 'play', 'primary', 'playall', 'folder:' + cur))}</div>
-    ${songTable(cur === '__cue' ? allSongs().filter(s => s.cue) : cur === '__dl' ? SONGS.slice(0, 4) : rows, { cover: true, size: true, markNow: true })}
+    <div class="page-head"><div><h1 style="font-size:20px;line-height:28px">${cur === '__cue' ? '整轨 CUE' : cur}</h1><p>/nas/music/${cur === '__cue' ? '整轨 CUE' : cur}</p></div>
+      ${headActions(btn('在文件管理器打开', 'file', 'sm', 'toast', '已打开 NAS 文件管理器'), btn('播放全部', 'play', 'primary', 'playall', 'folder:' + cur))}</div>
+    ${songTable(cur === '__cue' ? allSongs().filter(s => s.cue) : rows, { cover: true, size: true, markNow: true })}
   </div>
 </div>`;
 };
@@ -347,7 +336,7 @@ VIEWS.favorites = () => {
   return `
 <div class="page">
   <div class="page-head"><div><h1>我的收藏</h1><p>${songs.length} 首歌曲 · ${albums.length} 张专辑</p></div>
-    ${headActions(btn('播放全部', 'play', 'primary', 'playall', 'fav'), btn('下载全部', 'download', '', 'dl', 'fav'))}</div>
+    ${headActions(btn('播放全部', 'play', 'primary', 'playall', 'fav'))}</div>
   <div class="tabs">${['歌曲', '专辑'].map(t => `<span class="${tab === t ? 'on' : ''}" data-act="favtab" data-arg="${t}">${t}</span>`).join('')}</div>
   ${tab === '歌曲' ? songTable(songs, { cover: true, markNow: true }) : `<div class="grid" style="grid-template-columns:repeat(6,1fr);margin-top:14px">${albums.map(albumCell).join('') || '<div class="empty">还没有收藏专辑</div>'}</div>`}
 </div>`;
@@ -412,7 +401,7 @@ VIEWS.playlist = () => {
   <div class="dt-head">${mosaicHTML(ids, 196)}
     <div class="dt-meta"><div class="eyebrow">歌单</div><h1>${esc(p.t)}</h1>
       <div class="chips"><span class="tag num">${rows.length} 首</span><span class="tag">NAS 歌单</span></div>
-      <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'plg:' + p.id)}${btn('加入播放列表', 'queue', '', 'queueadd', 'plg:' + p.id)}${btn('添加到歌单', 'playlist', '', 'addpl', 'plg:' + p.id)}${btn('下载', 'download', '', 'dl', 'plg:' + p.id)}<span class="ib" data-act="renamepl" data-arg="${p.id}" title="重命名">${ic('edit', 18)}</span><span class="ib" data-act="delpl" data-arg="${p.id}" title="删除">${ic('trash', 18)}</span></div>
+      <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'plg:' + p.id)}${btn('加入播放列表', 'queue', '', 'queueadd', 'plg:' + p.id)}${btn('添加到歌单', 'playlist', '', 'addpl', 'plg:' + p.id)}<span class="ib" data-act="renamepl" data-arg="${p.id}" title="重命名">${ic('edit', 18)}</span><span class="ib" data-act="delpl" data-arg="${p.id}" title="删除">${ic('trash', 18)}</span></div>
     </div></div>
   ${songTable(rows, { cover: true, markNow: true })}
 </div>`;
@@ -493,16 +482,11 @@ VIEWS.settings = () => {
       ${row2('歌词提前 / 延后', '整体偏移，修正不同源的时间轴', `<span style="display:flex;align-items:center;gap:8px"><span class="btn sm icon" data-act="lrcstep" data-arg="-1">${ic('minus', 14)}</span><span class="num" style="width:56px;text-align:center;font-size:13px">${s.lrcOffset > 0 ? '+' : ''}${Math.round(s.lrcOffset * 1000)} ms</span><span class="btn sm icon" data-act="lrcstep" data-arg="1">${ic('plus', 14)}</span></span>`)}
       ${row2('歌词字号', '播放页歌词大小', `<span style="display:flex;align-items:center;gap:8px"><span class="btn sm icon" data-act="lrcsize" data-arg="-1">${ic('minus', 14)}</span><span class="num" style="width:40px;text-align:center;font-size:13px">${s.lrcSize}</span><span class="btn sm icon" data-act="lrcsize" data-arg="1">${ic('plus', 14)}</span></span>`)}
       ${row2('显示翻译', '双语歌词（需要歌词源提供）', sw(s.lrcTr, 'toggle', 'lrcTr'))}
-      ${row2('自动下载歌词', '扫描时为缺失歌词的歌曲补全', sw(s.lrcAuto, 'toggle', 'lrcAuto'))}
       ${row2('重置', '恢复默认歌词设置', btn('重置', 'refresh', 'sm', 'lrcreset'))}
     </div>`,
     音乐库: `
     <div class="card2">
       ${row2('音乐文件夹', '已挂载 3 个目录 · ' + allSongs().length + ' 首歌曲', btn('管理', 'folder', 'sm', 'nav', 'musicset'))}
-      ${row2('扫描音乐库', '增量扫描新增与变更文件', btn('开始扫描', 'scan', 'sm primary', 'scan'))}
-      ${row2('重建搜索索引', '搜索结果不完整时使用', btn('重建', 'refresh', 'sm', 'reindex'))}
-      ${row2('刮削元数据', '补全封面、专辑与歌手信息', btn('重新刮削', 'sparkle', 'sm', 'rescrape'))}
-      ${row2('下载歌词', '为缺失歌词的歌曲批量下载', btn('下载', 'download', 'sm', 'lyricsdl'))}
     </div>`,
     关于: `
     <div class="card2" style="padding:18px 16px">
@@ -535,7 +519,7 @@ VIEWS.musicset = () => {
     ${dirs.length ? dirs.map(d => row2(
       `<span style="display:flex;align-items:center;gap:10px"><span class="ic">${ic('folder', 16)}</span>${esc(d.aliasName || d.name || d.path)}</span>`,
       `${esc(d.path)} · 权限 ${esc(d.permission || '-')}${d.uname ? ' · ' + esc(d.uname) : ''}`,
-      `<span style="display:flex;gap:6px"><span class="btn sm" data-act="libdirsub" data-arg="${esc(d.path)}">${ic('list', 14)}子目录</span><span class="btn sm" data-act="scan">${ic('scan', 14)}扫描</span></span>`
+      `<span style="display:flex;gap:6px"><span class="btn sm" data-act="libdirsub" data-arg="${esc(d.path)}">${ic('list', 14)}子目录</span></span>`
     )).join('') : row2('授权目录', '仅管理员账号可见；当前账号看不到已挂载目录', btn('刷新', 'refresh', 'sm', 'libdirs'))}
   </div>
   ${cur ? `<div class="card2">
@@ -545,12 +529,6 @@ VIEWS.musicset = () => {
       esc(s.path), `<span class="btn sm" data-act="libdirsub" data-arg="${esc(s.path)}">${ic('list', 14)}下级</span>`
     )).join('') : row2('（空）', '该目录下没有子目录', '')}
   </div>` : ''}
-  <div class="card2">
-    ${row2('扫描音乐库', '增量扫描新增与变更文件', btn('开始扫描', 'scan', 'sm primary', 'scan'))}
-    ${row2('刮削元数据', '补全封面、专辑与歌手信息', btn('重新刮削', 'sparkle', 'sm', 'rescrape'))}
-    ${row2('重建搜索索引', '搜索结果不完整时使用', btn('重建', 'refresh', 'sm', 'reindex'))}
-    ${row2('下载歌词', '为缺失歌词的歌曲批量下载', btn('下载', 'download', 'sm', 'lyricsdl'))}
-  </div>
 </div>`;
 };
 
@@ -581,7 +559,6 @@ VIEWS.srvset = () => `
   <div class="card2">
     ${row2('转码', '服务器端转码 · 上限 ' + esc(store.set.bitrate), seg(['原档', '320k', '192k', '128k'], store.set.bitrate, 'setopt:bitrate'))}
     ${row2('缓存目录', '/nas/music/下载 · 已用 3.2 GB', btn('清理', 'trash', 'sm', 'toast', '已清理 1.1 GB 缓存'))}
-    ${row2('任务队列', store.tasks.length + ' 个任务 · ' + store.tasks.filter(t => t.state === 'run').length + ' 个进行中', btn('打开任务面板', 'tasks', 'sm', 'overlay', 'tasks'))}
   </div>
 </div>`;
 
@@ -676,7 +653,6 @@ function paletteHTML() {
     { g: '导航', t: '设置', ic: 'settings', act: 'nav', arg: 'settings', k: ',' },
     { g: '外观', t: '主题：' + (store.theme === 'dark' ? '暗色' : '亮色'), ic: 'palette', act: 'theme' },
     { g: '外观', t: '主题色：' + store.accent, ic: 'sparkle', act: 'accent' },
-    { g: '音乐库', t: '扫描音乐库', ic: 'scan', act: 'scan' },
     { g: '音乐库', t: '音乐漫游', ic: 'sparkle', act: 'roam' }
   ].concat(q ? allSongs().filter(s => s.t.toLowerCase().includes(q) || s.a.toLowerCase().includes(q)).slice(0, 6).map(s => ({ g: '歌曲', t: s.t, sub: s.a + ' · ' + s.al, ic: 'note', act: 'play', arg: s.id })) : []);
   const list = q ? items.filter(i => (i.t + ' ' + (i.sub || '')).toLowerCase().includes(q)) : items;
@@ -693,93 +669,16 @@ function paletteHTML() {
 </div>`;
 }
 
-function tasksHTML() {
-  const run = store.tasks.filter(t => t.state === 'run' || t.state === 'wait').length;
-  const act = t => {
-    if (t.state === 'run' || t.state === 'wait') return `<span class="btn sm" data-act="taskcancel" data-arg="${t.id}">取消</span>`;
-    if (t.state === 'err') return `<span class="btn sm" data-act="taskretry" data-arg="${t.id}">重试</span><span class="btn sm ghost" data-act="taskdismiss" data-arg="${t.id}">忽略</span>`;
-    return `<span class="btn sm ghost" data-act="taskdismiss" data-arg="${t.id}">清除</span>`;
-  };
-  return `
-<div class="scrim" data-act="scrim">
-  <div class="tasks" data-stop="1">
-    <div class="hd">${ic('tasks', 18)}<h3>任务</h3><span class="n num">${run} 个进行中 · 共 ${store.tasks.length} 个</span><span class="ib" style="margin-left:8px" data-act="closeoverlay" title="关闭">${ic('x', 16)}</span></div>
-    ${store.tasks.map(t => `
-      <div class="tk ${t.state === 'done' ? 'done' : t.state === 'err' ? 'err' : ''}">
-        <div class="r1"><span class="ic">${ic(t.icon, 16)}</span><div><div class="nm">${esc(t.n)}</div><div class="st">${esc(t.st)}</div></div><span class="pc num">${t.state === 'wait' ? '排队' : t.pc + '%'}</span></div>
-        <div class="r2"><div class="bar" style="flex:1"><i style="width:${t.pc}%"></i></div><span>${esc(t.sub)}</span><span class="acts">${act(t)}</span></div>
-      </div>`).join('') || '<div class="empty" style="padding:20px">没有任务</div>'}
-    <div class="dw-foot">${btn('清除已完成', 'check', 'sm', 'taskclear')}${btn('新建任务', 'plus', 'sm primary', 'newtask')}</div>
-  </div>
-</div>`;
-}
-
-/* ---------- 服务端任务（真实数据） ---------- */
-/* 已实测的 task.type：fileScan。其余类型未知时直接显示服务端原文，不猜。 */
-const TASK_ICON = { fileScan: 'scan', metadataScrape: 'sparkle', metadataCorrect: 'edit', searchIndex: 'refresh', lyric: 'download', download: 'cd' };
-const TASK_NAME = { fileScan: '扫描音乐库文件', metadataScrape: '刮削元数据', metadataCorrect: '校正元数据', searchIndex: '重建搜索索引', lyric: '下载歌词', download: '下载到本地' };
-function mapServerTask(t) {
-  const total = t.total || 0;
-  const done = t.successCount || 0;
-  const failed = t.failCount || 0;
-  const canceled = t.canceledCount || 0;
-  const pc = total > 0 ? Math.min(100, Math.round((done + failed + canceled) / total * 100)) : (t.done ? 100 : 0);
-  let state = 'run', st = '正在执行';
-  if (t.done) { state = 'done'; st = '已完成'; }
-  else if (t.canceled) { state = 'err'; st = '已取消'; }
-  else if (t.cancelling) { st = '正在取消…'; }
-  else if (failed > 0 && done + failed + canceled >= total) { state = 'err'; st = `完成 ${done}，失败 ${failed}`; }
-  if (state === 'run' && total > 0) st = `正在处理 ${done + failed + canceled} / ${total}`;
-  return {
-    id: t.id,
-    icon: TASK_ICON[t.type] || 'tasks',
-    // 已知类型用中文名，未知类型回退服务端 name / type
-    n: TASK_NAME[t.type] || t.name || t.type || '任务',
-    st, pc, state,
-    sub: total > 0 ? `已完成 ${done} / ${total}${failed ? ` · 失败 ${failed}` : ''}${canceled ? ` · 取消 ${canceled}` : ''}` : (t.name || t.type || ''),
-    server: true,
-    retryable: !!t.retryable
-  };
-}
-/* 触发服务端任务（扫描/刮削/索引） */
-function startTask(kind, label) {
-  store.overlay = 'tasks';
-  if (!FN.hasTauri) { task(label, 'scan'); rerender(); return; }
-  FN.triggerTask(kind).then(ok => {
-    if (ok) { toast(label + '已启动'); refreshTasks(); }
-    else toast('启动失败：' + label);
-    rerender();
-  });
-}
-
-/* 拉取服务端任务并合并到 store */
-let taskTimer = 0;
-async function refreshTasks(silent) {
-  if (!FN.hasTauri) return;
-  const list = await FN.fetchTasks();
-  const mapped = list.map(mapServerTask);
-  const cur = store.tasks.filter(t => t.server);
-  const changed = mapped.length !== cur.length ||
-    mapped.some((m, i) => {
-      const c = cur[i];
-      return !c || c.pc !== m.pc || c.state !== m.state || c.st !== m.st;
-    });
-  if (!changed && silent) return;
-  // 服务端有任务 → 只显示服务端任务；服务端没有 → 清掉演示用假任务
-  store.tasks = mapped.length ? mapped : [];
-  if (!silent) rerender();
-}
-
 function ctxHTML() {
   const c = store.ctx; if (!c) return '';
   const s = c.song ? songById(c.song) : null;
   const it = (t, icon, act, arg, k, cls) => `<div class="it${cls ? ' ' + cls : ''}" data-act="${act}" data-arg="${esc(arg || '')}">${ic(icon, 16)}<span>${t}</span>${k ? `<kbd>${k}</kbd>` : ''}</div>`;
-  const song = () => [it('播放', 'play', 'play', s.id), it('下一首播放', 'queue', 'playnext', s.id), it('加入播放列表', 'plus', 'queueaddsong', s.id), '<div class="sep"></div>', it('收藏', 'heart', 'fav', s.id), it('添加到歌单…', 'playlist', 'addplsong', s.id), it('下载到本地', 'download', 'dlsong', s.id), '<div class="sep"></div>', it('查看专辑', 'album', 'open-album', s.al), it('查看歌手', 'artist', 'open-artist', s.a), it('歌曲信息', 'info', 'info', s.id), it('复制文件名', 'file', 'toast', '已复制 ' + s.t + '.flac')];
-  const body = c.kind === 'song' ? song() : c.kind === 'album' ? [it('播放全部', 'play', 'playall', c.id), it('加入播放列表', 'queue', 'queueadd', c.id), it('收藏专辑', 'heart', 'fav', c.id), it('添加到歌单…', 'playlist', 'addpl', c.id), it('下载', 'download', 'dl', c.id), '<div class="sep"></div>', it('查看歌手', 'artist', 'open-artist', (ALBUMS.find(a => a.id === c.id) || {}).a || ''), it('专辑信息', 'info', 'info', c.id)]
-    : c.kind === 'artist' ? [it('播放全部', 'play', 'playall', 'artist:' + c.id), it('关注', 'plus', 'follow', (ARTISTS.find(a => a.name === c.id) || {}).id || 'ar1'), it('下载', 'download', 'dl', 'artist:' + c.id)]
+  const song = () => [it('播放', 'play', 'play', s.id), it('下一首播放', 'queue', 'playnext', s.id), it('加入播放列表', 'plus', 'queueaddsong', s.id), '<div class="sep"></div>', it('收藏', 'heart', 'fav', s.id), it('添加到歌单…', 'playlist', 'addplsong', s.id), '<div class="sep"></div>', it('查看专辑', 'album', 'open-album', s.al), it('查看歌手', 'artist', 'open-artist', s.a), it('歌曲信息', 'info', 'info', s.id), it('复制文件名', 'file', 'toast', '已复制 ' + s.t + '.flac')];
+  const body = c.kind === 'song' ? song() : c.kind === 'album' ? [it('播放全部', 'play', 'playall', c.id), it('加入播放列表', 'queue', 'queueadd', c.id), it('收藏专辑', 'heart', 'fav', c.id), it('添加到歌单…', 'playlist', 'addpl', c.id), '<div class="sep"></div>', it('查看歌手', 'artist', 'open-artist', (ALBUMS.find(a => a.id === c.id) || {}).a || ''), it('专辑信息', 'info', 'info', c.id)]
+    : c.kind === 'artist' ? [it('播放全部', 'play', 'playall', 'artist:' + c.id), it('关注', 'plus', 'follow', (ARTISTS.find(a => a.name === c.id) || {}).id || 'ar1')]
     : c.kind === 'playlist' ? [it('播放全部', 'play', 'playall', 'pl:' + c.id), it('加入播放列表', 'queue', 'queueadd', 'pl:' + c.id), it('重命名', 'edit', 'renamepl', c.id), it('删除歌单', 'trash', 'delpl', c.id)]
     : c.kind === 'user' ? [it('切换账号', 'user', 'login'), it('账号设置', 'settings', 'nav', 'settings'), it('退出登录', 'lock', 'logout')]
-    : [it('刷新', 'refresh', 'rerender'), it('音乐漫游', 'sparkle', 'roam'), it('新建歌单', 'plus', 'newpl'), it('打开任务面板', 'tasks', 'overlay', 'tasks')];
+    : [it('刷新', 'refresh', 'rerender'), it('音乐漫游', 'sparkle', 'roam'), it('新建歌单', 'plus', 'newpl')];
   return `<div class="ctx" style="left:${c.x}px;top:${c.y}px" data-stop="1">${body.join('')}</div>`;
 }
 
@@ -824,11 +723,10 @@ function modalHTML() {
     addpl: `<p>选择要加入的歌单：</p><div class="pl-list">${store.playlists.map(p => `<div class="it" data-act="addplto" data-arg="${p.id}">${ic('playlist', 16)}<span>${esc(p.t)}</span><b class="num">${p.songs.length}</b></div>`).join('')}</div>`,
     info: `<div class="kv">${m.rows.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`,
     shortcuts: `<div class="kv">${[['Ctrl K', '命令面板'], ['Ctrl F', '搜索'], ['Space', '播放 / 暂停'], ['← / →', '上一首 / 下一首'], ['Ctrl P', '播放列表'], ['L', '沉浸播放页'], ['Ctrl ,', '设置'], ['Esc', '关闭浮层'], ['右键', '上下文菜单']].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`,
-    newtask: `<p>选择要执行的任务类型：</p><div class="pl-list">${[['扫描音乐库文件', 'scan'], ['刮削元数据', 'sparkle'], ['校正元数据', 'edit'], ['下载歌词', 'download']].map(([n, i]) => `<div class="it" data-act="addtask" data-arg="${n}:${i}">${ic(i, 16)}<span>${n}</span></div>`).join('')}</div>`,
     addfolder: `<p>输入 NAS 上的音乐目录路径。</p>${field('path', '/nas/music/新目录', '')}`,
     adduser: `<p>新用户将拥有独立的收藏、歌单与播放记录。</p>${field('name', '用户名', '')}`
   }[m.type];
-  const ok = m.type === 'confirm' ? (m.ok || '确定') : m.type === 'info' || m.type === 'shortcuts' || m.type === 'addpl' || m.type === 'newtask' ? '' : (m.ok || '确定');
+  const ok = m.type === 'confirm' ? (m.ok || '确定') : m.type === 'info' || m.type === 'shortcuts' || m.type === 'addpl' ? '' : (m.ok || '确定');
   return `
 <div class="scrim" data-act="scrim">
   <div class="modal" data-stop="1"><h3>${m.title}</h3>${body}
@@ -843,7 +741,7 @@ const hintHTML = () => store.hint ? `<div class="hintbar">${ic('info', 16)}<span
 /* ============ 路由与渲染 ============ */
 const NAV_OF = { home: 'home', library: 'library', albums: 'albums', album: 'albums', artists: 'artists', artist: 'artists', genres: 'genres', genre: 'genres', folders: 'folders', favorites: 'favorites', playlists: 'playlists', playlist: 'playlists', recent: 'recent', search: 'search', settings: 'settings', musicset: 'musicset', users: 'users', srvset: 'srvset' };
 const SCREENS = ['design-system', 'home', 'library', 'albums', 'album', 'artist', 'playlist', 'folders', 'search', 'settings', 'genres', 'genre', 'favorites', 'playlists', 'recent', 'musicset', 'users', 'srvset'];
-const OVERLAYS = { palette: paletteHTML, tasks: tasksHTML, queue: drawerHTML, player: immersiveHTML, login: loginHTML, modal: modalHTML };
+const OVERLAYS = { palette: paletteHTML, queue: drawerHTML, player: immersiveHTML, login: loginHTML, modal: modalHTML };
 
 function render() {
   const libraryBlocked = FN.hasTauri && store.libraryStatus !== 'ready';
@@ -1014,26 +912,6 @@ const idsOf = spec => {
   if (k === 'cue') return allSongs().filter(s => s.cue).map(s => s.id);
   return ALBUM_TRACKS[spec] ? ALBUM_TRACKS[spec].map(s => s.id) : [];
 };
-function task(name, icon) {
-  const id = 't' + Date.now();
-  store.tasks.unshift({ id, icon, n: name, st: '正在准备…', pc: 0, sub: '已完成 0 / 0', state: 'run' });
-  return id;
-}
-function tickTasks() {
-  // 服务端任务：轮询真实进度
-  if (FN.hasTauri) { refreshTasks(true); return; }
-  let changed = false;
-  store.tasks.forEach(t => {
-    if (t.state === 'run') {
-      t.pc = Math.min(100, t.pc + 2 + Math.floor(Math.random() * 3));
-      const total = t.id === 't1' ? 3036 : 2400;
-      t.sub = '已完成 ' + Math.round(total * t.pc / 100).toLocaleString() + ' / ' + total.toLocaleString();
-      if (t.pc >= 100) { t.state = 'done'; t.st = '已完成'; changed = true; }
-    }
-  });
-  if (changed) rerender();
-}
-
 const ACT = {
   nav: a => { go(a); if (a === 'musicset' && FN.hasTauri && !store.libDirs) FN.authedDirs().then(list => { store.libDirs = list; rerender(); }); },
   openalbum: (a) => {
@@ -1146,7 +1024,6 @@ const ACT = {
   msqueue: () => { store.queue = store.queue.concat([...store.sel].filter(x => !store.queue.includes(x))); toast('已加入 ' + store.sel.size + ' 首'); store.ms = false; store.sel.clear(); rerender(); },
   msfav: () => { store.sel.forEach(id => store.favs.add(id)); toast('已收藏 ' + store.sel.size + ' 首'); store.ms = false; store.sel.clear(); rerender(); },
   mspl: () => { store.modal = { type: 'addpl', title: '添加到歌单', target: [...store.sel] }; rerender(); },
-  msdl: () => { store.tasks.unshift({ id: 't' + Date.now(), icon: 'cd', n: '下载到本地', st: store.sel.size + ' 首歌曲', pc: 0, sub: '等待中', state: 'wait' }); toast('已加入下载队列'); store.ms = false; store.sel.clear(); rerender(); },
   newpl: () => { store.modal = { type: 'newpl', title: '新建歌单', name: '' }; rerender(); },  renamepl: a => { const p = store.playlists.find(x => x.id === a); if (p) { store.modal = { type: 'renamepl', title: '重命名歌单', id: a, name: p.t }; rerender(); } },
   delpl: a => { const p = store.playlists.find(x => x.id === a); if (!p) return; store.modal = { type: 'confirm', title: '删除歌单', text: `确定删除歌单「${p.t}」？此操作不会删除歌曲文件。`, ok: '删除', danger: true, onok: 'delpl-do', arg: a }; rerender(); },
   'delpl-do': a => {
@@ -1188,14 +1065,6 @@ const ACT = {
       store.modal = null; rerender();
     });
   },
-  dl: a => { const n = idsOf(a).length; store.tasks.unshift({ id: 't' + Date.now(), icon: 'cd', n: '下载到本地', st: n + ' 首歌曲', pc: 0, sub: '等待中', state: 'wait' }); toast('已加入下载队列 · ' + n + ' 首'); rerender(); },
-  dlsong: a => { store.tasks.unshift({ id: 't' + Date.now(), icon: 'cd', n: '下载到本地', st: (songById(a) || {}).t || '', pc: 0, sub: '等待中', state: 'wait' }); toast('已加入下载队列'); rerender(); },
-  downloads: () => { store.overlay = 'tasks'; rerender(); },
-  scan: () => { startTask('scan', '扫描音乐库文件'); },
-  rescrape: () => { startTask('scrape', '刮削元数据'); },
-  retag: () => { startTask('scrape', '校正元数据'); },
-  reindex: () => { startTask('scrape', '重建搜索索引'); },
-  lyricsdl: () => { startTask('scrape', '下载歌词'); },
   libdirs: () => {
     if (!FN.hasTauri) return toast('仅桌面客户端支持');
     FN.authedDirs().then(list => { store.libDirs = list; store.libDirCur = ''; store.libDirSubs = []; rerender(); });
@@ -1205,20 +1074,6 @@ const ACT = {
     FN.authedDirSubs(a).then(list => { store.libDirCur = a; store.libDirSubs = list; rerender(); });
   },
   libdirback: () => { store.libDirCur = ''; store.libDirSubs = []; rerender(); },
-  taskcancel: a => {
-    const t = store.tasks.find(x => x.id === a);
-    if (t && t.server) { FN.taskAction(a, 'cancel').then(ok => { if (ok) { toast('已请求取消'); refreshTasks(); } else toast('取消失败'); }); return; }
-    if (t) { t.state = 'err'; t.st = '已取消'; t.pc = 0; } rerender();
-  },
-  taskretry: a => {
-    const t = store.tasks.find(x => x.id === a);
-    if (t && t.server) { FN.taskAction(a, 'retry').then(ok => { if (ok) { toast('已重新开始'); refreshTasks(); } else toast('重试失败'); }); return; }
-    if (t) { t.state = 'run'; t.pc = 0; t.st = '重新开始'; } rerender();
-  },
-  taskdismiss: a => { store.tasks = store.tasks.filter(x => x.id !== a); rerender(); },
-  taskclear: () => { store.tasks = store.tasks.filter(t => t.state === 'run' || t.state === 'wait'); toast('已清除完成的任务'); rerender(); },
-  newtask: () => { store.modal = { type: 'newtask', title: '新建任务' }; rerender(); },
-  addtask: a => { const [n, i] = a.split(':'); task(n, i); store.modal = null; toast('任务已加入队列'); rerender(); },
   addfolder: () => { store.modal = { type: 'addfolder', title: '添加文件夹' }; rerender(); },
   adduser: () => { store.modal = { type: 'adduser', title: '添加用户' }; rerender(); },
   rmfolder: a => { store.modal = { type: 'confirm', title: '移除文件夹', text: `确定从音乐库移除「${a}」？歌曲文件不会被删除。`, ok: '移除', onok: 'rmfolder', arg: a }; rerender(); },
@@ -1490,7 +1345,6 @@ function updateLyricHighlight() {
   const el = ps[cur];
   if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
-setInterval(tickTasks, 5000);
 /* 播放位置定期落盘（10s 一次；切换/暂停时另有立即保存） */
 setInterval(() => { if (store.playing) FN.scheduleSave(); }, 10000);
 /* 关闭前保存一次（页面 unload 也能触发） */
@@ -1517,7 +1371,7 @@ function boot() {
   const h = (location.hash || '').replace('#', '');
   store.overlay = null; store.modal = null; store.ctx = null; store.toast = null; store.hint = null;
   store.theme = 'dark'; store.ms = false; store.sel.clear(); store.qReorder = false;
-  const S0 = { '01-home-dark': ['home', {}, 'home'], '02-library-songs': ['library', {}, 'library'], '03-albums': ['albums', {}, 'albums'], '04-album-detail': ['album', { id: 'a1' }, 'albums'], '05-artist-detail': ['artist', { name: '林深见鹿' }, 'artists'], '06-playlist-detail': ['playlist', { id: 'p1' }, 'playlists'], '07-folders': ['folders', {}, 'folders'], '08-search': ['search', { q: '落日飞行' }, 'search'], '09-command-palette': ['home', {}, 'home', 'palette'], '10-player-lyrics': ['home', {}, 'home', 'player'], '11-player-queue': ['home', {}, 'home', 'queue'], '12-settings': ['settings', {}, 'settings'], '13-tasks-panel': ['home', {}, 'home', 'tasks'], '14-login': ['home', {}, 'home', 'login'], '15-home-light': ['home', {}, 'home', null, 'light'], '16-player-light': ['home', {}, 'home', 'player', 'light'], '18-artists': ['artists', {}, 'artists'], '19-genres': ['genres', {}, 'genres'], '20-favorites': ['favorites', {}, 'favorites'], '21-playlists': ['playlists', {}, 'playlists'], '22-recent': ['recent', {}, 'recent'], '23-musicset': ['musicset', {}, 'musicset'], '24-users': ['users', {}, 'users'], '25-srvset': ['srvset', {}, 'srvset'] };
+  const S0 = { '01-home-dark': ['home', {}, 'home'], '02-library-songs': ['library', {}, 'library'], '03-albums': ['albums', {}, 'albums'], '04-album-detail': ['album', { id: 'a1' }, 'albums'], '05-artist-detail': ['artist', { name: '林深见鹿' }, 'artists'], '06-playlist-detail': ['playlist', { id: 'p1' }, 'playlists'], '07-folders': ['folders', {}, 'folders'], '08-search': ['search', { q: '落日飞行' }, 'search'], '09-command-palette': ['home', {}, 'home', 'palette'], '10-player-lyrics': ['home', {}, 'home', 'player'], '11-player-queue': ['home', {}, 'home', 'queue'], '12-settings': ['settings', {}, 'settings'], '14-login': ['home', {}, 'home', 'login'], '15-home-light': ['home', {}, 'home', null, 'light'], '16-player-light': ['home', {}, 'home', 'player', 'light'], '18-artists': ['artists', {}, 'artists'], '19-genres': ['genres', {}, 'genres'], '20-favorites': ['favorites', {}, 'favorites'], '21-playlists': ['playlists', {}, 'playlists'], '22-recent': ['recent', {}, 'recent'], '23-musicset': ['musicset', {}, 'musicset'], '24-users': ['users', {}, 'users'], '25-srvset': ['srvset', {}, 'srvset'] };
   const cfg = S0[h];
   if (h === '00-design-system') { store.route = 'design-system'; store.nav = ''; }
   else if (cfg) { store.route = cfg[0]; store.params = cfg[1]; store.nav = cfg[2]; if (cfg[3]) store.overlay = cfg[3]; if (cfg[4]) store.theme = cfg[4]; if (cfg[1].q) store.search.q = cfg[1].q; }
