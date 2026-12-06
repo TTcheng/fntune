@@ -102,10 +102,7 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .pbody::-webkit-scrollbar-thumb:hover,.set .pane::-webkit-scrollbar-thumb:hover{background:var(--text-3);border:3px solid transparent;background-clip:content-box}
 /* 窗口化表格的占位行：只撑高度，不占视觉 */
 .vspacer td{padding:0;border:0}
-/* 表头吸在条目滚动区顶部（pbody 没有页内边距，top:0）；未滚动时保持透明，和原型一致，
-   滚起来才铺底色挡住下面的行 */
-.pbody .tbl thead th{position:sticky;top:0;z-index:2}
-.pbody.scrolled .tbl thead th{background:var(--bg)}
+/* 表头随表格一起滚动（和原型一致），不吸顶，滚动时不会出现变色标题栏 */
 .win.bare .sidebar,.win.bare .playbar{display:none}
 /* ============ 交互原型补充样式 ============ */
 .win [data-act]{cursor:pointer}

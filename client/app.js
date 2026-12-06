@@ -164,7 +164,6 @@ document.addEventListener('scroll', e => {
   if (!state) return;
   state.top = el.scrollTop;
   state.h = el.clientHeight;
-  el.classList.toggle('scrolled', el.scrollTop > 0);
   const atEnd = state.top + state.h >= el.scrollHeight - 400;
   const shown = state.shown || GRID_BATCH;
   if (atEnd && state.gridSize > shown) {
@@ -870,7 +869,6 @@ function render() {
       page.dataset.vkey = view;
       const scrollEl = page.querySelector('.pbody:not(.sub)') || page;
       scrollEl.scrollTop = st.top;
-      scrollEl.classList.toggle('scrolled', scrollEl.scrollTop > 0);
       st.h = scrollEl.clientHeight;
     }
   } catch (e) {

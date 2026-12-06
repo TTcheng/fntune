@@ -39,7 +39,7 @@ test('列表页页头固定，只有条目区滚动', { skip }, async () => {
     assert.equal(home.split, false, '首页不应改成条目区滚动');
     assert.ok(home.scrollTop > 0, '首页仍应整页滚动');
 
-    // 表头与原型一致：未滚动时透明，滚动后才铺底色挡住下面的行
+    // 表头与原型一致：不吸顶、不变色，随表格一起滚走
     const thBox = await page.evaluate(() => {
       go('library');
       const th = document.querySelector('#content .tbl th');
@@ -50,9 +50,14 @@ test('列表页页头固定，只有条目区滚动', { skip }, async () => {
     assert.equal(thBox.bg, 'rgba(0, 0, 0, 0)', '未滚动时表头应和原型一样透明');
     await page.mouse.move(thBox.x, thBox.y);
     await page.mouse.wheel(0, 300);
-    await page.waitForFunction(() => document.querySelector('#content .pbody.scrolled'));
-    const thBg = await page.evaluate(() => getComputedStyle(document.querySelector('#content .tbl th')).backgroundColor);
-    assert.notEqual(thBg, 'rgba(0, 0, 0, 0)', '滚动后表头需要底色，避免行从下面透出');
+    await page.waitForFunction(() => document.querySelector('#content .pbody')?.scrollTop > 0);
+    const thAfter = await page.evaluate(() => {
+      const th = document.querySelector('#content .tbl th');
+      const b = document.querySelector('#content .pbody').getBoundingClientRect();
+      return { bg: getComputedStyle(th).backgroundColor, top: Math.round(th.getBoundingClientRect().top), bodyTop: Math.round(b.top) };
+    });
+    assert.equal(thAfter.bg, 'rgba(0, 0, 0, 0)', '滚动时表头不应变色');
+    assert.ok(thAfter.top < thAfter.bodyTop, '表头应随表格滚走，不能吸顶');
 
     for (const route of ['library', 'albums', 'artists', 'genres', 'settings', 'srvset']) {
       const box = await page.evaluate(route => {
