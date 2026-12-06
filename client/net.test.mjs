@@ -1,0 +1,119 @@
+/* net.test.mjs — net.js 纯函数自检（node --test client/net.test.mjs，无框架） */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const dir = dirname(fileURLToPath(import.meta.url));
+const src = readFileSync(join(dir, 'net.js'), 'utf8');
+
+/* net.js 是浏览器 IIFE；在 node 里以最小 DOM stub 加载，仅导出纯函数部分 */
+const sandbox = `const window={__TAURI__:null};const document={querySelector:()=>null};${src}
+;module.exports={parseAddress:FN.parseAddress,serverSort:FN.serverSort,stripCoverPrefix:FN.stripCoverPrefix,envelopeErrorIs:FN.envelopeError,qualityOf:FN.qualityOf?null:null,mapTrack:FN.mapTrack};`;
+const mod = await import('data:text/javascript;base64,' + Buffer.from(sandbox).toString('base64')).catch(e => {
+  // data: URL 里不能有 module.exports —— 换个思路：直接 eval
+  return null;
+});
+// 用 eval 提取（IIFE 返回值挂在 window 上的是 FN，这里手动执行并截取）
+const PALS_STUB = [['#000000', '#ffffff']];
+const fn = new Function('window', 'document', 'PALS', 'hash', src + '\n;return FN;')(
+  { __TAURI__: null, addEventListener: () => {} },
+  { querySelector: () => null },
+  PALS_STUB,
+  () => 0
+);
+const { parseAddress, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum, mediaUrl, coverUrl } = fn;
+
+test('parseAddress: 合法输入', () => {
+  assert.deepEqual({ ...parseAddress('192.0.2.10:5666'), base: 'https://192.0.2.10:5667' }, { ok: true, host: '192.0.2.10', port: 5666, apiPort: 5667, scheme: '', base: 'https://192.0.2.10:5667' });
+  assert.equal(parseAddress('nas.local:5667').base, 'https://nas.local:5667');
+  assert.equal(parseAddress('https://nas.local:5667').base, 'https://nas.local:5667');
+  assert.equal(parseAddress('nas.local').base, 'https://nas.local:5667');
+  assert.equal(parseAddress('[::1]:5666').base, 'https://::1:5667');
+});
+
+test('parseAddress: 拒绝非法输入', () => {
+  for (const bad of ['', ' ', 'nas.local/music', 'nas.local?q=1', 'ftp://x', 'nas.local:0', 'nas.local:99999', 'https://u:p@nas.local', 'a b.c']) {
+    assert.equal(parseAddress(bad).ok, false, `should reject: ${JSON.stringify(bad)}`);
+  }
+});
+
+test('serverSort: 别名映射与白名单', () => {
+  assert.deepEqual(serverSort('createdAt', 'desc'), { field: 'newTrackAddedAt', order: 'desc' });
+  assert.deepEqual(serverSort('trackNumber'), { field: 'trackNo', order: 'asc' });
+  assert.deepEqual(serverSort('releaseYear', 'desc'), { field: 'releaseYear', order: 'desc' });
+  assert.equal(serverSort('hacker;drop'), null);
+  assert.equal(serverSort('name', 'sideways'), null);
+});
+
+test('stripCoverPrefix: 剥离 track_/album_/artist_ 前缀', () => {
+  assert.equal(stripCoverPrefix('track_123'), '123');
+  assert.equal(stripCoverPrefix('album_abc'), 'abc');
+  assert.equal(stripCoverPrefix('artist_x9'), 'x9');
+  assert.equal(stripCoverPrefix('plain'), 'plain');
+  assert.equal(stripCoverPrefix('track_'), null);
+  assert.equal(stripCoverPrefix(''), null);
+  assert.equal(stripCoverPrefix(null), null);
+});
+
+test('envelopeError: 错误码映射', async () => {
+  assert.equal((await Promise.resolve(envelopeError(99999))).message.includes('会话已过期'), true);
+  assert.equal(envelopeError(120001).message.includes('重新登录'), true);
+  assert.equal(envelopeError(42, 'boom').message, 'boom');
+});
+
+test('mapTrack: 服务端 → mock 形状', () => {
+  const m = mapTrack({
+    guid: 'g1', title: '潮汐之间', duration: 244000, isCue: false, coverId: 'track_c1',
+    artists: [{ name: '林深见鹿' }, { name: '苏晚' }], album: { guid: 'a1', name: '潮汐之间', coverId: 'album_c1' },
+    audioSpec: { format: 'flac', size: 50541334, sampleRate: 96000, bitDepth: 24, bitrate: 1659000, codec: 'flac' }
+  });
+  assert.equal(m.id, 'g1');
+  assert.equal(m.t, '潮汐之间');
+  assert.equal(m.a, '林深见鹿 / 苏晚');
+  assert.equal(m.al, '潮汐之间');
+  assert.equal(m.d, 244);
+  assert.equal(m.fmt, 'FLAC');
+  assert.equal(m.q, '24bit/96kHz');
+  assert.equal(m.size.startsWith('48.2'), true);
+  assert.equal(m.cue, false);
+  assert.equal(m.coverId, 'track_c1');
+});
+
+test('mapAlbum: 年份与计数', () => {
+  const m = mapAlbum({ guid: 'a1', name: 'X', artists: [{ name: 'A' }], originalReleaseYear: 2024, trackCount: 8 });
+  assert.equal(m.y, '2024');
+  assert.equal(m.n, 8);
+  assert.equal(m.id, 'a1');
+});
+
+test('mediaUrl / coverUrl', () => {
+  assert.equal(mediaUrl('g/1'), 'http://fnmedia.localhost/track/g%2F1');
+  // 实测：coverId 必须带 track_/album_ 前缀，服务端忽略 size
+  assert.equal(coverUrl('album_c7'), 'http://fnmedia.localhost/cover?coverId=album_c7');
+  assert.equal(coverUrl('track_abc'), 'http://fnmedia.localhost/cover?coverId=track_abc');
+  assert.equal(coverUrl(null), null);
+});
+
+test('parseLRC: 时间戳与文本', () => {
+  const lrc = '[00:00.000] 作词 : 汪峰\n[00:33.610]别哭我亲爱的人\n[01:05.50]第二行';
+  const out = fn.parseLRC(lrc);
+  assert.equal(out.length, 3);
+  assert.equal(out[0][0], 0);
+  assert.equal(out[0][1], '作词 : 汪峰');
+  assert.ok(Math.abs(out[1][0] - 33.61) < 0.001);
+  assert.equal(out[1][1], '别哭我亲爱的人');
+  assert.ok(Math.abs(out[2][0] - 65.5) < 0.001);
+  assert.equal(out[2][1], '第二行');
+});
+
+test('parseLRC: 多时间戳与无时间戳行', () => {
+  const out = fn.parseLRC('[00:01.00][00:05.00]重复句\n没有时间戳\n[00:10.00]后面');
+  assert.equal(out.length, 3);
+  assert.equal(out[0][0], 1);
+  assert.equal(out[1][0], 5);
+  assert.equal(out[2][0], 10);
+  // 无时间戳的行被丢弃
+  assert.ok(out.every(r => r[1] !== '没有时间戳'));
+});

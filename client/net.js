@@ -1,0 +1,805 @@
+/* Windows 上 Tauri 2 把自定义 scheme 映射为 http://<scheme>.localhost/…
+   * （见 tauri:// app.rs 注释），因此这里必须用 http://fnmedia.localhost 形式，
+   * 否则 WebView2 根本不会把请求交给 fnmedia 协议处理器。 */
+const MEDIA_ORIGIN = 'http://fnmedia.localhost';
+
+/* net.js — fnOS 音乐服务桥接层（Tauri invoke；加载顺序：data.js → net.js → app.js）
+ * 无 Tauri 环境（file:// 直接打开）自动退回 mock 数据，保持原型可离线运行。 */
+const FN = (() => {
+  const hasTauri = !!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
+  const invoke = hasTauri ? window.__TAURI__.core.invoke : null;
+
+  /* ============ 地址解析与校验（信任边界；纯函数，net.test.mjs 覆盖） ============ */
+  function parseAddress(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return { ok: false, err: '请输入服务器地址' };
+    if (/[\s<>"'`\\^|]/.test(s)) return { ok: false, err: '地址含非法字符' };
+    let rest = s, scheme = '';
+    const sm = s.match(/^(https?):\/\/(.+)$/i);
+    if (sm) { scheme = sm[1].toLowerCase(); rest = sm[2]; }
+    else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return { ok: false, err: '仅支持 http/https 地址' };
+    if (/[\/?#%@]/.test(rest)) return { ok: false, err: '地址只能包含主机与端口' };
+    let host, port = null;
+    const m6 = rest.match(/^\[([0-9a-f:]+)\](?::(\d+))?$/i);
+    if (m6) { host = m6[1]; port = m6[2]; }
+    else {
+      const idx = rest.lastIndexOf(':');
+      if (idx > -1 && rest.indexOf(':') === idx) { host = rest.slice(0, idx); port = rest.slice(idx + 1); }
+      else if (rest.indexOf(':') > -1) return { ok: false, err: 'IPv6 地址请用 [xx::xx] 格式' };
+      else host = rest;
+    }
+    if (!host) return { ok: false, err: '缺少主机名' };
+    const domain = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
+    const v4 = host.split('.');
+    const isV4 = v4.length === 4 && v4.every(o => /^\d{1,3}$/.test(o) && +o <= 255);
+    const isV6 = /^[0-9a-f:]{2,45}$/i.test(host) && host.includes(':');
+    if (!domain.test(host) && !isV4 && !isV6) return { ok: false, err: '主机名不合法' };
+    let p = null;
+    if (port !== null && port !== '') { p = +port; if (!Number.isInteger(p) || p < 1 || p > 65535) return { ok: false, err: '端口需在 1–65535' }; }
+    // fnOS 约定：5666 http → 302 → https 5667；统一以 https:5667 为 API 基址
+    const apiPort = p === null ? 5667 : (p === 5666 ? 5667 : p);
+    return { ok: true, host, port: p, apiPort, scheme, base: `${scheme || 'https'}://${host}:${apiPort}` };
+  }
+
+  /* ============ 通用映射（纯函数，net.test.mjs 覆盖） ============ */
+  const SORT_ALIAS = { createdAt: 'newTrackAddedAt', title: 'name', trackNumber: 'trackNo' };
+  function serverSort(field, order) {
+    const f = SORT_ALIAS[field] || field, o = order || 'asc';
+    if (!['artistName', 'createdAt', 'name', 'newTrackAddedAt', 'releaseYear', 'title', 'trackCount', 'trackNo'].includes(f)) return null;
+    if (o !== 'asc' && o !== 'desc') return null;
+    return { field: f, order: o };
+  }
+  const stripCoverPrefix = id => { const t = String(id || '').trim(); for (const p of ['track_', 'album_', 'artist_']) if (t.startsWith(p)) return t.slice(p.length) || null; return t || null; };
+  const ENVELOPE_ERR = { 99999: '会话已过期，请重新登录', 120001: '登录状态无效，请重新登录' };
+  function envelopeError(code, msg) { return new Error(ENVELOPE_ERR[code] || msg || `请求失败（${code}）`); }
+  const fmtBitrate = bps => bps >= 1e6 ? (bps / 1e6).toFixed(1).replace(/\.0$/, '') + ' Mbps' : Math.round(bps / 1e3) + ' kbps';
+  function qualityOf(spec) {
+    if (!spec) return '';
+    if (/dsd/i.test(spec.codec || spec.format || '')) return 'DSD64';
+    const khz = spec.sampleRate ? Math.round(spec.sampleRate / 1000 * 10) / 10 : null;
+    const bits = spec.bitDepth ? spec.bitDepth + 'bit' : null;
+    if (bits && khz && (spec.bitDepth > 16 || khz > 48)) return `${bits}/${khz}kHz`;
+    if (bits && khz) return `${bits}/${khz}kHz`;
+    if (spec.bitrate) return fmtBitrate(spec.bitrate);
+    return '';
+  }
+  function humanSize(n) { if (!n && n !== 0) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i = 0, v = n; while (v >= 1024 && i < 3) { v /= 1024; i++; } return (i ? v.toFixed(1) : v) + ' ' + u[i]; }
+
+  /* 服务端对象 → 原型 mock 形状（视图层零改动） */
+  function mapTrack(t) {
+    const spec = t.audioSpec || {};
+    const artists = (Array.isArray(t.artists) ? t.artists : []).map(a => (a && a.name) || '').filter(Boolean);
+    return {
+      id: t.guid, guid: t.guid, t: t.title || spec.path || '未知曲目', a: artists.join(' / ') || '未知歌手',
+      al: (t.album && t.album.name) || '', d: Math.round((t.duration || 0) / 1000),
+      fmt: (spec.format || spec.codec || '').toUpperCase(), q: qualityOf(spec), size: humanSize(spec.size),
+      fav: 0, cue: !!t.isCue, coverId: t.coverId || (t.album && t.album.coverId) || null,
+      alId: (t.album && t.album.guid) || '', arIds: (t.artists || []).map(a => a && a.guid).filter(Boolean),
+      spec, createdAt: t.createdAt
+    };
+  }
+  function mapAlbum(a) {
+    const artists = (Array.isArray(a.artists) ? a.artists : []).map(x => (x && x.name) || '').filter(Boolean);
+    const spec = (a.tracks && a.tracks[0] && a.tracks[0].audioSpec) || null;
+    const y = a.originalReleaseYear != null ? String(a.originalReleaseYear) : (a.releaseDate ? String(a.releaseDate).slice(0, 4) : '');
+    return {
+      id: a.guid, t: a.name || '未知专辑', a: artists.join(' / ') || '未知歌手',
+      y, n: a.trackCount != null ? a.trackCount : (a.tracks ? a.tracks.length : 0),
+      fmt: spec ? (spec.format || '').toUpperCase() : '', q: qualityOf(spec),
+      pal: PALS[hash(a.guid || a.name || '') % PALS.length], coverId: a.coverId || null
+    };
+  }
+  function mapArtist(a) {
+    return { id: a.guid, name: a.name || '', albums: a.albumCount || 0, songs: a.trackCount || 0, pal: PALS[hash(a.guid || a.name || '') % PALS.length], coverId: a.coverId || null, bio: '' };
+  }
+  function mapGenre(g) { return { id: g.guid, t: g.name, n: g.trackCount || 0, pal: PALS[hash(g.guid || g.name || '') % PALS.length], coverId: g.coverId || null }; }
+  function mapPlaylist(p) { return { id: p.guid, t: p.name || '', n: p.trackCount || 0, pal: PALS[hash(p.guid || p.name || '') % PALS.length], d: '', coverId: p.coverId || null, songs: [] }; }
+
+  /* ============ API 调用 ============ */
+  async function api(method, path, query, body) {
+    if (!invoke) throw new Error('FN: 无 Tauri 环境');
+    const env = await invoke('api', { method, path, query: query || null, body: body || null });
+    if (!env || typeof env.code !== 'number') throw new Error('响应格式错误');
+    if (env.code !== 0) throw envelopeError(env.code, env.msg);
+    return env.data;
+  }
+  const GET = (path, query) => api('GET', path, query, null);
+  const POST = (path, body) => api('POST', path, null, body || {});
+
+  /* 实测结论（G1–G4）：
+   * - 令牌只走 cookie（Rust 注入），前端无感
+   * - 封面 coverId 必须带 track_/album_ 前缀；size 参数服务端忽略
+   * - 专辑年份字段 releaseDate（字符串） */
+  function coverUrl(coverId) {
+    const t = String(coverId || '').trim();
+    return t ? `${MEDIA_ORIGIN}/cover?coverId=${encodeURIComponent(t)}` : null;
+  }
+  /* 封面：有 coverId 用真实图（SVG 兜底），否则生成式 SVG */
+  function coverHTML(obj, size, radius, mark) {
+    const url = obj && coverUrl(obj.coverId);
+    // size=0 表示交给容器 CSS 控制尺寸（如 .mosaic 网格）
+    const style = size ? `width:${size}px;height:${size}px;` : '';
+    if (radius) style += `border-radius:${radius}px;`;
+    const fallback = coverSVG(obj ? (obj.al || obj.t || obj.name || obj.id) : 'x', (obj && obj.pal) || PALS[0], mark);
+    // 尺寸由 .cover img 的 CSS 统一控制（absolute + object-fit），此处不再内联
+    const img = url
+      ? `<img src="${url}" alt="" loading="lazy" onerror="this.replaceWith((window.__mkFallback||function(){})(this))">`
+      : fallback;
+    return `<div class="cover" style="${style}">${img}</div>`;
+  }
+
+  async function probe(addr) {
+    const a = parseAddress(addr);
+    if (!a.ok) throw new Error(a.err);
+    const cfg = await invoke('probe', { addr });
+    return cfg; // {serverName, serverVersion, initialized}
+  }
+  async function login(addr, username, password) {
+    const a = parseAddress(addr);
+    if (!a.ok) throw new Error(a.err);
+    if (!username.trim()) throw new Error('请输入用户名');
+    if (!password) throw new Error('请输入密码');
+    const r = await invoke('login', { addr, username: username.trim(), password });
+    return r; // {user:{name,...}, serverName, serverVersion}
+  }
+  async function restoreSession() { return invoke('restore_session'); }
+  async function logout() { return invoke('logout'); }
+
+  /* ============ NAS 账号（OAuth）登录 ============ */
+  async function oauthStart(addr) {
+    if (!hasTauri) throw new Error('仅桌面客户端支持');
+    await invoke('oauth_start', { addr });
+  }
+  async function oauthExchange(code, addr) {
+    if (!hasTauri) throw new Error('仅桌面客户端支持');
+    const data = await invoke('oauth_exchange', { code, addr });
+    return data;   // { userToken, user }
+  }
+
+  /* 播放状态持久化（Rust 侧 store.json） */
+  let saveTimer = 0;
+  function scheduleSave() {
+    if (!hasTauri) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { savePlayback(); }, 1500);
+  }
+  async function savePlayback() {
+    if (!hasTauri) return;
+    const s = songById(store.now);
+    const pb = {
+      queue: store.queue.slice(0, 200),
+      current: store.now || '',
+      position: Math.max(0, Math.round(store.pos || 0)),
+      volume: store.vol / 100,
+      mode: store.mode || 'seq'
+    };
+    try { await invoke('state_set', { pb }); } catch (e) { /* 落盘失败不影响使用 */ }
+  }
+  async function loadPlayback() {
+    if (!hasTauri) return null;
+    try { return await invoke('state_get'); } catch (e) { return null; }
+  }
+
+  /* ============ 搜索 ============ */
+  /* 服务端搜索：四类各取前 N 条 */
+  async function search(q, limit) {
+    const query = String(q || '').trim();
+    if (!query || !hasTauri) return null;
+    const n = limit || 50;
+    const [tracks, albums, artists, playlists] = await Promise.all([
+      GET('/search/track', { q: query, page: 1, size: n }).catch(() => null),
+      GET('/search/album', { q: query, page: 1, size: n }).catch(() => null),
+      GET('/search/artist', { q: query, page: 1, size: n }).catch(() => null),
+      GET('/search/playlist', { q: query, page: 1, size: n }).catch(() => null)
+    ]);
+    return {
+      tracks: ((tracks && tracks.list) || []).map(mapTrack),
+      albums: ((albums && albums.list) || []).map(mapAlbum),
+      artists: ((artists && artists.list) || []).map(mapArtist),
+      playlists: ((playlists && playlists.list) || []).map(mapPlaylist)
+    };
+  }
+  /* 搜索建议（用于下拉） */
+  async function searchSuggest(q) {
+    if (!q || !hasTauri) return null;
+    const d = await GET('/search/suggest', { q }).catch(() => null);
+    if (!d) return null;
+    return {
+      tracks: ((d.track && d.track.items) || []).map(mapTrack),
+      total: d.track ? d.track.total : 0
+    };
+  }
+
+  /* ============ 歌单写操作（服务端） ============ */
+  /* 参数已实测：create {name} · edit {guid,name} · delete {guid}
+     add-track {guid,trackGUIDs} · remove-track {guid,trackGUIDs} */
+  async function playlistCreate(name) {
+    const d = await POST('/playlist/create', { name: String(name || '').trim() });
+    return mapPlaylist(d);
+  }
+  async function playlistEdit(guid, patch) {
+    await POST('/playlist/edit', Object.assign({ guid }, patch || {}));
+    return true;
+  }
+  async function playlistDelete(guid) {
+    await POST('/playlist/delete', { guid });
+    return true;
+  }
+  async function playlistAddTracks(guid, trackGuids) {
+    if (!guid || !trackGuids || !trackGuids.length) return false;
+    await POST('/playlist/add-track', { guid, trackGUIDs: trackGuids });
+    return true;
+  }
+  async function playlistRemoveTracks(guid, trackGuids) {
+    if (!guid || !trackGuids || !trackGuids.length) return false;
+    await POST('/playlist/remove-track', { guid, trackGUIDs: trackGuids });
+    return true;
+  }
+
+  /* ============ 音乐库目录（授权目录） ============ */
+  /* GET /app-center/authed-dir/list → [{path,storageType,permission,...}] */
+  /* GET /app-center/authed-dir/sub/list?parent=<path> → [{path,name}] */
+  async function authedDirs() {
+    if (!hasTauri) return [];
+    try {
+      const d = await GET('/app-center/authed-dir/list');
+      return (d && d.list) || [];
+    } catch (e) {
+      reportErr('AUTHEED_DIR_ERR ' + (e && e.message || e));
+      return [];
+    }
+  }
+  async function authedDirSubs(parent) {
+    if (!hasTauri || !parent) return [];
+    try {
+      const d = await GET('/app-center/authed-dir/sub/list', { parent });
+      return (d && d.list) || [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /* ============ 任务 ============ */
+  /* 服务端任务：/task/list → [{id,type,name,total,successCount,failCount,done,retryable,canceled,...}] */
+  async function fetchTasks() {
+    if (!hasTauri) return [];
+    try {
+      const d = await GET('/task/list');
+      return (d && d.list) || [];
+    } catch (e) {
+      return [];
+    }
+  }
+  /* 取消 / 重试任务 */
+  async function taskAction(id, action) {
+    if (!hasTauri) return false;
+    const path = action === 'cancel' ? '/task/cancel' : action === 'retry' ? '/task/retry' : null;
+    if (!path) return false;
+    try {
+      await POST(path, { id });
+      return true;
+    } catch (e) {
+      reportErr('TASK_ACTION_ERR ' + action + ' ' + (e.message || e));
+      return false;
+    }
+  }
+  /* 触发扫描 / 刮削 / 重建索引 */
+  async function triggerTask(kind) {
+    if (!hasTauri) return false;
+    const map = {
+      scan: ['/shared-library/scan-all', {}],
+      reconnect: ['/shared-library/reconnect', {}],
+      scrape: ['/search/index/rebuild', {}]
+    };
+    const [path, body] = map[kind] || [];
+    if (!path) return false;
+    try {
+      await POST(path, body);
+      return true;
+    } catch (e) {
+      reportErr('TRIGGER_ERR ' + kind + ' ' + (e.message || e));
+      return false;
+    }
+  }
+
+  /* ============ 详情数据（按需拉取，带缓存） ============ */
+  const detailCache = new Map();
+  async function detail(kind, guid, fetcher) {
+    if (!guid) return null;
+    const key = kind + ':' + guid;
+    if (detailCache.has(key)) return detailCache.get(key);
+    const p = (async () => {
+      try { return await fetcher(); } catch (e) { return null; }
+    })();
+    detailCache.set(key, p);
+    const v = await p;
+    if (v === null) detailCache.delete(key);   // 失败不缓存，允许重试
+    return v;
+  }
+
+  /* 专辑详情：{ album, tracks[] } */
+  async function albumDetail(guid) {
+    return detail('album', guid, async () => {
+      const [a, tracks] = await Promise.all([
+        GET('/album/detail', { guid }),
+        fetchPaged('/track/album-detail/list', { albumGUID: guid, sort: JSON.stringify({ field: 'trackNo', order: 'asc' }) })
+      ]);
+      return { album: mapAlbum(a), tracks: tracks.map(mapTrack) };
+    });
+  }
+  /* 歌单列表：补齐每个歌单的前 4 首（封面用），供四宫格渲染 */
+  async function playlistPreviews(list) {
+    const out = [];
+    for (const p of list.slice(0, 24)) {
+      const d = await playlistDetail(p.id).catch(() => null);
+      out.push(d ? d : { playlist: p, tracks: [] });
+    }
+    return out;
+  }
+
+  /* 歌手详情：{ artist, tracks[], albums[] } */
+  async function artistDetail(guid) {
+    return detail('artist', guid, async () => {
+      const [a, tracks] = await Promise.all([
+        GET('/artist/detail', { guid }),
+        fetchPaged('/track/artist-detail/list', { artistGUID: guid, sort: JSON.stringify({ field: 'trackNo', order: 'asc' }) })
+      ]);
+      const al = await GET('/album/list', { page: 1, size: 200, sort: JSON.stringify({ field: 'newTrackAddedAt', order: 'desc' }) })
+        .catch(() => ({ list: [] }));
+      const albums = (al.list || []).map(mapAlbum);
+      const mine = albums.filter(x => (a.artists || []).some(y => y.guid === a.guid));
+      return { artist: mapArtist(a), tracks: tracks.map(mapTrack), albums: mine };
+    });
+  }
+  /* 歌单详情：{ playlist, tracks[] } */
+  async function playlistDetail(guid) {
+    return detail('playlist', guid, async () => {
+      const [p, tracks] = await Promise.all([
+        GET('/playlist/detail', { guid }),
+        fetchPaged('/track/playlist-detail/list', { playlistGUID: guid, sort: JSON.stringify({ field: 'trackAddedAt', order: 'asc' }) })
+      ]);
+      return { playlist: mapPlaylist(p), tracks: tracks.map(mapTrack) };
+    });
+  }
+  /* 风格详情：{ genre, tracks[] } */
+  async function genreDetail(guid) {
+    return detail('genre', guid, async () => {
+      const [g, tracks] = await Promise.all([
+        GET('/genre/detail', { guid }),
+        fetchPaged('/track/genre-detail/list', { genreGUID: guid, sort: JSON.stringify({ field: 'title', order: 'asc' }) })
+      ]);
+      return { genre: mapGenre(g), tracks: tracks.map(mapTrack) };
+    });
+  }
+
+  /* ============ 歌词 ============ */
+  /* LRC 解析：[mm:ss.xxx] 文本 → [[秒, 文本], …] */
+  function parseLRC(content) {
+    const out = [];
+    const lines = String(content || '').split(/\r?\n/);
+    const re = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
+    for (const line of lines) {
+      re.lastIndex = 0;
+      const stamps = [];
+      let m;
+      while ((m = re.exec(line))) {
+        const min = +m[1], sec = +m[2];
+        const frac = m[3] ? +m[3] : 0;
+        // .xx 视为厘秒，.xxx 视为毫秒
+        const ms = m[3] && m[3].length === 2 ? frac * 10 : frac;
+        stamps.push(min * 60 + sec + ms / 1000);
+      }
+      if (!stamps.length) continue;
+      const text = line.replace(re, '').trim();
+      for (const t of stamps) out.push([t, text]);
+    }
+    out.sort((a, b) => a[0] - b[0]);
+    return out;
+  }
+  /* 拉取并缓存歌词；返回 [[秒,文本],…]（无歌词返回空数组） */
+  async function loadLyrics(guid) {
+    if (!guid) return [];
+    if (!hasTauri) return [];
+    if (lyricCache[guid]) return lyricCache[guid];
+    try {
+      const d = await GET('/lyric/list', { trackGUID: guid });
+      const list = (d && d.list) || [];
+      // source: 1=原文 2=翻译（实测字段）；有 translation 字段则一并取
+      const src = list.find(x => x.source === 1) || list[0];
+      const tr = list.find(x => x.source === 2) || (list.find(x => x.translation) || null);
+      const main = parseLRC(src && src.content);
+      const trans = tr ? parseLRC(tr.content) : [];
+      // 翻译按时间对齐（取同一时刻的文本）
+      const aligned = main.map(([t]) => {
+        const hit = trans.find(([tt, txt]) => Math.abs(tt - t) < 0.35 && txt);
+        return hit ? hit[1] : '';
+      });
+      lyricCache[guid] = { main, trans: aligned };
+      return lyricCache[guid];
+    } catch (e) {
+      lyricCache[guid] = { main: [], trans: [] };
+      return lyricCache[guid];
+    }
+  }
+  let lyricCache = {};
+
+  /* ============ 系统媒体控制（mediaSession） ============ */
+  /* WebView2 会把 navigator.mediaSession 映射到 Windows 的媒体面板（若宿主支持）。 */
+  function updateMediaSession() {
+    if (!hasTauri || !('mediaSession' in navigator)) return;
+    const s = songById(store.now);
+    if (!s) return;
+    try {
+      if (window.MediaMetadata) {
+        navigator.mediaSession.metadata = new window.MediaMetadata({
+          title: s.t || '',
+          artist: s.a || '',
+          album: s.al || ''
+        });
+      }
+      navigator.mediaSession.playbackState = store.playing ? 'playing' : 'paused';
+      // 进度：playbackPosition + playbackRate
+      if (navigator.mediaSession.setPositionState) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: s.d || 0,
+            playbackPosition: Math.min(store.pos || 0, s.d || 0),
+            playbackRate: store.playing ? 1 : 0
+          });
+        } catch (e) { /* duration 未就绪时会抛，忽略 */ }
+      }
+    } catch (e) { /* 媒体面板不可用时忽略 */ }
+  }
+  /* 绑定系统媒体键（播放/暂停/上下曲）到内部状态机 */
+  function bindMediaSessionActions() {
+    if (!hasTauri || !('mediaSession' in navigator)) return;
+    const act = {
+      play: () => dispatch('playtoggle'),
+      pause: () => dispatch('playtoggle'),
+      stop: () => { FN.pauseReal(); store.playing = false; rerender(); },
+      previoustrack: () => dispatch('prev'),
+      nexttrack: () => dispatch('next'),
+      seekbackward: d => { store.pos = Math.max(0, store.pos - (d && d.seekOffset || 10)); FN.seekReal(store.pos); rerender(); },
+      seekforward: d => { store.pos = Math.min(songById(store.now).d, store.pos + (d && d.seekOffset || 10)); FN.seekReal(store.pos); rerender(); },
+      seekto: d => { if (d && d.seekTime != null) { store.pos = d.seekTime; FN.seekReal(d.seekTime); rerender(); } }
+    };
+    for (const k in act) {
+      try { navigator.mediaSession.setActionHandler(k, act[k]); } catch (e) { /* 不支持的 action 忽略 */ }
+    }
+  }
+
+  /* E2E 自检：第二批功能（任务 / 授权目录 / 歌单写操作） */
+  async function selftestBatch2() {
+    const out = { tasks: [], dirs: [], subCount: 0, pl: null, err: null };
+    try {
+      out.tasks = await fetchTasks();
+      out.dirs = await authedDirs();
+      if (out.dirs[0]) out.subCount = (await authedDirSubs(out.dirs[0].path)).length;
+      // 歌单写操作全链路
+      const name = '__fntune_e2e_' + Date.now();
+      const p = await playlistCreate(name);
+      const t = SONGS[0];
+      if (t) await playlistAddTracks(p.id, [t.guid || t.id]);
+      await playlistEdit(p.id, { name: name + '_r' });
+      await playlistDelete(p.id);
+      out.pl = { ok: true, guid: p.id };
+    } catch (e) {
+      out.err = (e && e.message) || String(e);
+    }
+    return out;
+  }
+
+  /* 测试辅助：强制走转码 + HLS 播放（验证 hls.js 与 fnmedia HLS 代理） */
+  async function testTranscodePlay() {
+    const s = SONGS[0];
+    if (!s) return { err: 'no-track' };
+    const guid = s.guid || s.id;
+    const r = await startTranscode(guid);
+    if (!transcode) return { err: 'transcode-failed', resp: r };
+    const ok = playHls(guid, 0);
+    return { ok, guid, hlsSupported: !!(window.Hls && window.Hls.isSupported()) };
+  }
+
+  /* ============ 数据灌入（原地替换 mock 全局，视图零改动） ============ */
+  function refill(arr, items) { arr.length = 0; for (const x of items) arr.push(x); }
+  async function fetchPaged(path, params, cap) {
+    const size = 200, out = [];
+    const maxPages = cap || 500; // 最多 10 万条
+    for (let page = 1; page <= maxPages; page++) {
+      const d = await GET(path, Object.assign({ page, size }, params || {}));
+      const list = (d && d.list) || [];
+      out.push(...list);
+      if (!d || !d.total || out.length >= d.total || !list.length) break;
+      if (page === maxPages) reportErr('PAGE_TRUNCATED ' + path + ' got=' + out.length + ' total=' + d.total);
+    }
+    return out;
+  }
+  function rebuildDerived() {
+    // 队列 / 收藏 / 最近：由灌入后的 SONGS 重建
+    store.queue = SONGS.slice(0, 12).map(s => s.id);
+    store.past = [];
+    store.now = store.queue[0] || null;
+    store.playing = false; store.pos = 0;
+    store.favs = new Set(FAV_IDS.filter(id => songById(id)));
+    store.recent = RECENT_RAW.filter(r => songById(r.id)).slice(0, 60);
+    store.resume = [];   // 由 restorePlayback() 从持久化状态填充
+    store.playlists = store.playlists.filter(p => p.songs.every(id => songById(id)));
+    store.users = [{ n: store.login.user, r: '当前用户', t: '', on: true }];
+    store.tasks = [];    // 演示用假任务清掉，改由服务端 /task/list 提供
+  }
+  async function hydrate() {
+    const [tracks, albums, artists, genres, favs, history, pls] = await Promise.all([
+      fetchPaged('/track/list'),
+      fetchPaged('/album/list', { sort: JSON.stringify({ field: 'newTrackAddedAt', order: 'desc' }) }),
+      fetchPaged('/artist/list', { sort: JSON.stringify({ field: 'trackCount', order: 'desc' }) }),
+      fetchPaged('/genre/list', { sort: JSON.stringify({ field: 'trackCount', order: 'desc' }) }),
+      fetchPaged('/favorite-track/list').catch(() => []),
+      fetchPaged('/play-history/list').catch(() => []),
+      fetchPaged('/playlist/list').catch(() => [])
+    ]);
+    refill(SONGS, tracks.map(mapTrack));
+    refill(ALBUMS, albums.map(mapAlbum));
+    refill(ARTISTS, artists.map(mapArtist));
+    // 专辑列表接口不含音质 → 用曲目表回填每张专辑的格式/音质（Hi-Res、DSD chip 依赖它）
+    {
+      const acc = new Map();
+      for (const t of tracks) {
+        const ag = t.alId;
+        if (!ag) continue;
+        const prev = acc.get(ag);
+        // 取"最好"的那条：Hi-Res 优先，其次 DSD
+        const rank = s => /24bit|DSD/i.test(s.q || '') ? 3 : (/DSD/i.test(s.fmt || '') ? 2 : 1);
+        if (!prev || rank(t) > rank(prev)) acc.set(ag, t);
+      }
+      for (const a of ALBUMS) {
+        const t = acc.get(a.id);
+        if (!t) continue;
+        if (!a.fmt) a.fmt = t.fmt;
+        if (!a.q) a.q = t.q;
+      }
+    }
+    refill(GENRES, genres.map(mapGenre));
+    refill(PLAYLISTS, pls.map(mapPlaylist));
+    refill(FOLDERS, []);
+    // 歌单预览（取前 4 首做四宫格封面）；失败不阻塞其他数据
+    if (pls.length) {
+      try {
+        const prev = await playlistPreviews(PLAYLISTS.slice());
+        for (let i = 0; i < prev.length && i < PLAYLISTS.length; i++) {
+          PLAYLISTS[i].songs = (prev[i].tracks || []).map(t => t.id);
+          PLAYLISTS[i].n = prev[i].tracks ? prev[i].tracks.length : PLAYLISTS[i].n;
+        }
+      } catch (e) { reportErr('PLAYLIST_PREVIEW_ERR ' + (e.message || e)); }
+    }
+    /* 收藏/最近播放返回的是完整曲目对象（实测） */
+    window.FAV_IDS = favs.map(f => f && (f.track && f.track.guid || f.guid)).filter(Boolean);
+    window.RECENT_RAW = (history || []).map(h => {
+      const t = h && (h.track || h);
+      if (!t || !t.guid) return null;
+      const ts = h.playedAt || h.createdAt;
+      return { id: t.guid, at: ts ? new Date(ts * (ts > 1e12 ? 1 : 1000)).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '' };
+    }).filter(Boolean);
+    refill(LYRICS, []);
+    rebuildDerived();
+    return SONGS.length;
+  }
+
+  /* ============ 媒体 ============ */
+  const mediaUrl = guid => `${MEDIA_ORIGIN}/track/${encodeURIComponent(guid)}`;
+
+  /* ============ 播放胶水 ============ */
+  let audio = null, transcode = null, hbTimer = 0, hls = null;
+  const UNSUPPORTED = ['dsd', 'dts', 'dff', 'dsf', 'ape'];
+  function playable(s) { return s && !UNSUPPORTED.includes((s.fmt || '').toLowerCase()); }
+  function ensureAudio() {
+    if (audio) return audio;
+    audio = new Audio();
+    audio.volume = (store.mute ? 0 : store.vol / 100);
+    audio.addEventListener('ended', () => next(true));
+    audio.addEventListener('error', () => { if (store.playing) toast('该曲目暂时无法播放'); });
+    return audio;
+  }
+  /* 播放状态（供 E2E 断言与 SMTC 使用） */
+  function playbackState() {
+    return {
+      src: audio ? audio.src : null,
+      duration: audio ? audio.duration : 0,
+      currentTime: audio ? audio.currentTime : 0,
+      paused: audio ? audio.paused : true,
+      readyState: audio ? audio.readyState : 0,
+      volume: audio ? audio.volume : 0,
+      hls: !!hls
+    };
+  }
+
+  /* ---------- 转码播放（服务端转码 → fMP4 HLS → hls.js） ---------- */
+  /* 服务端返回 /music/api/v1/track/hls/<guid>/preset.m3u8，m3u8 内是相对路径，
+   * 因此要走 fnmedia:// 代理（代理注入 token），URL 形如：
+   *   http://fnmedia.localhost/hls/<guid>/preset.m3u8
+   */
+  async function startTranscode(guid) {
+    try {
+      const r = await POST('/track/transcode', { guid, output: { codec: 'flac', bitrate: 256 } });
+      transcode = guid;
+      clearInterval(hbTimer);
+      hbTimer = setInterval(() => {
+        POST('/track/transcode/heartbeat', { guid }).catch(() => {});
+      }, 10000);
+      return r;
+    } catch (e) {
+      console.warn('transcode failed', e);
+      transcode = null;
+      return null;
+    }
+  }
+  async function stopTranscode() {
+    clearInterval(hbTimer);
+    if (transcode) {
+      const g = transcode; transcode = null;
+      try { await POST('/track/transcode/quit', { guid: g }); } catch (e) {}
+    }
+    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+  }
+  /* 用 hls.js 播放转码流 */
+  function playHls(guid, at) {
+    if (!window.Hls || !window.Hls.isSupported()) {
+      toast('当前环境不支持 HLS 播放');
+      return false;
+    }
+    const a = ensureAudio();
+    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+    hls = new window.Hls({ lowLatencyMode: false, enableWorker: true });
+    const url = `${MEDIA_ORIGIN}/hls/${encodeURIComponent(guid)}/preset.m3u8`;
+    hls.loadSource(url);
+    hls.attachMedia(a);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      if (at) a.currentTime = at;
+      a.play().catch(() => {});
+    });
+    hls.on(window.Hls.Events.ERROR, (_e, data) => {
+      if (data && data.fatal) {
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+        else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        else toast('转码播放失败');
+      }
+    });
+    return true;
+  }
+  /* 真实播放：play/pause/seek/volume 由 app.js 的 ACT 调用 */
+  function playReal(s, at) {
+    const a = ensureAudio();
+    const guid = s.guid || s.id;
+    // 不支持的格式（DSD/DTS/APE…）→ 服务端转码 + HLS
+    if (!playable(s)) {
+      const wantHls = `${MEDIA_ORIGIN}/hls/`;
+      if (!hls || a.getAttribute('src') !== wantHls) {
+        startTranscode(guid).then(() => { if (transcode) playHls(guid, at); });
+        return;
+      }
+      a.play().catch(() => {});
+      return;
+    }
+    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; stopTranscode(); }
+    const want = mediaUrl(guid);
+    // 同一曲目已预载：直接续播，不再重设 src（避免丢失缓冲与进度）
+    if (a.src !== want && a.getAttribute('src') !== want) {
+      a.src = want;
+      if (at) a.currentTime = at;
+    } else if (at != null && Math.abs(a.currentTime - at) > 1.5) {
+      a.currentTime = at;
+    }
+    a.play().catch(err => {
+      // 原生能解码但播放失败 → 也走转码
+      startTranscode(guid).then(() => { if (transcode) playHls(guid, at); });
+    });
+  }
+  function pauseReal() { if (audio) audio.pause(); }
+  function seekReal(sec) { if (audio && Number.isFinite(+sec)) audio.currentTime = +sec; }
+  function volumeReal(v, mute) { if (audio) audio.volume = mute ? 0 : v / 100; }
+  function tickReal() { return audio && !audio.paused ? Math.round(audio.currentTime) : null; }
+
+  /* ============ 收藏（乐观更新 + 失败回滚） ============ */
+  async function favToggle(id) {
+    const on = store.favs.has(id);
+    on ? store.favs.delete(id) : store.favs.add(id);
+    try {
+      if (on) await POST('/favorite-track/delete', { trackGuid: id });
+      else await POST('/favorite-track/create', { trackGuid: id });
+      return true;
+    } catch (e) {
+      on ? store.favs.add(id) : store.favs.delete(id);
+      toast('收藏操作失败：' + e.message);
+      return false;
+    }
+  }
+
+  /* ============ 启动 ============ */
+  async function boot() {
+    if (!hasTauri) return false;
+    reportErr('BOOT start selftest=' + (typeof selftestBatch2));
+    try {
+      const sess = await restoreSession();
+      if (!sess || !sess.ok) {
+        store.overlay = 'login';
+        store.loginError = sess && sess.error || '';
+        return true;
+      }
+      store.login.user = (sess.user && sess.user.name) || '用户';
+      store.serverName = sess.serverName || 'fnOS';
+      if (sess.error && sess.error.startsWith('offline')) store.hint = { text: sess.error };
+      await hydrate();
+      await restorePlayback();
+      reportErr('HYDRATE_OK');
+      return true;
+    } catch (e) {
+      reportErr('BOOT_ERR ' + (e.message || e));
+      store.overlay = 'login';
+      store.loginError = e.message || String(e);
+      return true;
+    }
+  }
+
+  /* 恢复上次播放状态：回到上次的曲目与位置，但保持暂停（不自动出声） */
+  async function restorePlayback() {
+    const pb = await loadPlayback();
+    if (!pb || !pb.current) return false;
+    const s = songById(pb.current);
+    if (!s) return false;
+    // 队列：过滤掉已不存在的 guid
+    const q = (pb.queue || []).filter(id => songById(id));
+    store.queue = q.length ? q : [pb.current];
+    if (!store.queue.includes(pb.current)) store.queue.unshift(pb.current);
+    store.now = pb.current;
+    store.pos = Math.max(0, Math.min(pb.position || 0, Math.max(0, s.d - 1)));
+    store.playing = false;          // 恢复后处于暂停
+    if (pb.mode && MODES[pb.mode]) store.mode = pb.mode;
+    if (typeof pb.volume === 'number' && pb.volume > 0) store.vol = Math.round(pb.volume * 100);
+    store.mute = false;
+    // 首页「继续播放」显示上次那首
+    store.resume = [[pb.current, store.pos]];
+    // 预载媒体元数据（不播放），让进度条/时长可用
+    if (hasTauri) {
+      try {
+        const a = ensureAudio();
+        a.src = mediaUrl(s.guid || s.id);
+        // 必须在元数据就绪后再 seek，否则 load() 会把 currentTime 归零
+        const seekAfterMeta = () => { try { a.currentTime = store.pos; } catch (e) {} };
+        if (a.readyState >= 1) seekAfterMeta();
+        else a.addEventListener('loadedmetadata', seekAfterMeta, { once: true });
+        a.load();
+      } catch (e) { /* 预载失败不影响恢复 */ }
+    }
+    reportErr('RESTORED ' + JSON.stringify({ now: pb.current, title: s.t, pos: store.pos, playing: store.playing, queue: store.queue.length, vol: store.vol, mode: store.mode }));
+    return true;
+  }
+
+  /* 自动化钩子：供 UI 自动化 / E2E 驱动登录（仅 debug 构建启用） */
+  function fillLogin(addr, user, pass) {
+    const set = (sel, v) => { const el = document.querySelector(sel); if (!el) return; el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    set('#win .overlay .login input[data-login="addr"]', addr);
+    set('#win .overlay .login input[data-login="user"]', user);
+    set('#win .overlay .login input[data-login="pass"]', pass);
+    return { addr, user, passLen: pass.length };
+  }
+
+  /* 错误上报：把未捕获异常与渲染失败回传 Rust 日志 */
+  function reportErr(msg) {
+    try { if (hasTauri) window.__TAURI__.core.invoke('probe_report', { msg: String(msg).slice(0, 500) }); } catch (e) {}
+  }
+  window.addEventListener('error', e => reportErr('JSERR ' + (e.message || '?') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno));
+  window.addEventListener('unhandledrejection', e => reportErr('REJECT ' + (e.reason && e.reason.message || e.reason)));
+  return {
+    hasTauri, parseAddress, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum,
+    api, GET, POST, probe, login, restoreSession, logout, hydrate, rebuildDerived,
+    mediaUrl, coverUrl, coverHTML, playReal, pauseReal, seekReal, volumeReal, tickReal,
+    favToggle, boot, playable, fillLogin, reportErr, playbackState, savePlayback, loadPlayback, scheduleSave,
+  parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
+  oauthStart, oauthExchange, startTranscode, stopTranscode, testTranscodePlay,
+  updateMediaSession, bindMediaSessionActions,
+  fetchTasks, taskAction, triggerTask, authedDirs, authedDirSubs,
+  playlistCreate, playlistEdit, playlistDelete, playlistAddTracks, playlistRemoveTracks,
+  selftestBatch2,
+  getState: () => ({ now: store.now, pos: store.pos, playing: store.playing, queue: store.queue.length, vol: store.vol, mode: store.mode })
+  };
+})();
+window.__mkFallback = function (img) { const box = img.parentElement; if (box) box.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><rect width="100" height="100" fill="var(--panel-2)"/></svg>'; };

@@ -1,0 +1,13 @@
+# 依赖
+node_modules/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 注意：prototype/png/*.png 是交付物（设计图），不忽略；
+# 需要时可由 tools/render.mjs 重新生成。

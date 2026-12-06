@@ -1,0 +1,17 @@
+# Local configuration, credentials and state
+/.cargo/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+store.json
+*.log
+*.tmp
+# Local captures and generated assets
+/.shots/
+/ui/refs/
+/ui/prototype/png/
+**/node_modules/
+**/target/
