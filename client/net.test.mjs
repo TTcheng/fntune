@@ -23,20 +23,39 @@ const fn = new Function('window', 'document', 'PALS', 'hash', src + '\n;return F
   PALS_STUB,
   () => 0
 );
-const { parseAddress, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum, mediaUrl, coverUrl } = fn;
+const { parseAddress, connectionType, classifyResolvedIps, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum, mediaUrl, coverUrl } = fn;
 
 test('parseAddress: 合法输入', () => {
   assert.deepEqual({ ...parseAddress('192.0.2.10:5666'), base: 'https://192.0.2.10:5667' }, { ok: true, host: '192.0.2.10', port: 5666, apiPort: 5667, scheme: '', base: 'https://192.0.2.10:5667' });
   assert.equal(parseAddress('nas.local:5667').base, 'https://nas.local:5667');
   assert.equal(parseAddress('https://nas.local:5667').base, 'https://nas.local:5667');
   assert.equal(parseAddress('nas.local').base, 'https://nas.local:5667');
-  assert.equal(parseAddress('[::1]:5666').base, 'https://::1:5667');
+  assert.equal(parseAddress('[::1]:5666').base, 'https://[::1]:5667');
 });
 
 test('parseAddress: 拒绝非法输入', () => {
   for (const bad of ['', ' ', 'nas.local/music', 'nas.local?q=1', 'ftp://x', 'nas.local:0', 'nas.local:99999', 'https://u:p@nas.local', 'a b.c']) {
     assert.equal(parseAddress(bad).ok, false, `should reject: ${JSON.stringify(bad)}`);
   }
+});
+
+test('connectionType classifies the configured address without assuming a DNS route', () => {
+  for (const [address, type] of [
+    ['127.0.0.1', '本机'], ['[::1]', '本机'], ['localhost.', '本机'],
+    ['10.1.2.3', '局域网'], ['172.16.0.1', '局域网'], ['192.168.0.1', '局域网'],
+    ['[fd00::1]', '局域网'], ['[fe80::1]', '局域网'], ['[::ffff:127.0.0.1]', '本机'],
+    ['nas', '域名连接'], ['nas.local', '域名连接'], ['nas.home.arpa', '域名连接'],
+    ['8.8.8.8', '公网地址'], ['[2606:4700::1111]', '公网地址'], ['nas.example.com', '域名连接']
+  ]) assert.equal(connectionType(parseAddress(address).base), type, address);
+  assert.equal(connectionType(''), '');
+});
+
+test('DNS answers classify private, public, mixed and unresolved endpoints', () => {
+  assert.equal(classifyResolvedIps(['192.168.0.1', 'fd00::1']), '局域网');
+  assert.equal(classifyResolvedIps(['8.8.8.8', '2606:4700::1111']), '公网地址');
+  assert.equal(classifyResolvedIps(['192.168.0.1', '8.8.8.8']), '混合地址');
+  assert.equal(classifyResolvedIps(['127.0.0.1', '::1']), '本机');
+  assert.equal(classifyResolvedIps([]), '域名连接');
 });
 
 test('serverSort: 别名映射与白名单', () => {

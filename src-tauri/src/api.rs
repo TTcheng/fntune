@@ -146,14 +146,17 @@ pub fn parse_base(addr: &str) -> Result<String, String> {
     if rest.contains(['/', '\\', '?', '#', '%', '@', ' ']) {
         return Err("地址只能包含主机与端口".into());
     }
-    let hostport = rest.trim_start_matches('[');
-    let (host, port_str) = match hostport.split_once(']') {
-        Some((h, p)) => (h, p.strip_prefix(':')),
-        None => match rest.rsplit_once(':') {
+    let (host, port_str) = if let Some(rest) = rest.strip_prefix('[') {
+        let (host, suffix) = rest.split_once(']').ok_or("IPv6 地址缺少右括号")?;
+        host.parse::<std::net::Ipv6Addr>().map_err(|_| "IPv6 地址不合法")?;
+        let port = if suffix.is_empty() { None } else { Some(suffix.strip_prefix(':').ok_or("端口格式不合法")?) };
+        (host, port)
+    } else {
+        match rest.rsplit_once(':') {
             Some((h, p)) if !h.contains(':') => (h, Some(p)),
             Some(_) => return Err("IPv6 请用 [xx::xx] 格式".into()),
             None => (rest, None),
-        },
+        }
     };
     if host.is_empty() || host.len() > 253 || host.contains("..") {
         return Err("主机名不合法".into());
@@ -169,6 +172,8 @@ pub fn parse_base(addr: &str) -> Result<String, String> {
     };
     // fnOS: 5666 http → 302 → https 5667；统一 https:5667
     let api_port = if port == 5666 { 5667 } else { port };
+    if port == 0 { return Err("端口需在 1-65535".into()); }
+    let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
     Ok(format!("https://{host}:{api_port}"))
 }
 
@@ -278,6 +283,7 @@ pub fn probe(addr: String) -> Result<ServerInfo, String> {
 #[derive(Serialize)]
 pub struct LoginOk {
     user: Value,
+    base: String,
     server_name: String,
     server_version: String,
 }
@@ -344,15 +350,17 @@ pub fn login(addr: String, username: String, password: String, state: State<AppS
     };
     save_persist(&persist);
 
-    state.replace_session(Some(Session { client, base, token }));
+    state.replace_session(Some(Session { client, base: base.clone(), token }));
 
-    Ok(LoginOk { user, server_name, server_version: "1.x".into() })
+    Ok(LoginOk { user, base, server_name, server_version: "1.x".into() })
 }
 
 /* ============ 命令：restore_session ============ */
 #[derive(Serialize)]
 pub struct SessionOk {
     ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     user: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -364,20 +372,21 @@ pub struct SessionOk {
 #[tauri::command]
 pub fn restore_session(state: State<AppState>) -> SessionOk {
     let Some(p) = load_persist() else {
-        return SessionOk { ok: false, user: None, server_name: None, error: Some("no-store".into()) };
+        return SessionOk { ok: false, base: None, user: None, server_name: None, error: Some("no-store".into()) };
     };
     let client = match build_client_for(crate::tls::has_pinned_cert(), None) {
         Ok(c) => c,
-        Err(e) => return SessionOk { ok: false, user: None, server_name: None, error: Some(e) },
+        Err(e) => return SessionOk { ok: false, base: None, user: None, server_name: None, error: Some(e) },
     };
     let url = format!("{}{API_PREFIX}/user/me", p.base);
     match get_json(&client, &url, Some(&p.token)) {
         Ok(v) => match expect_code(&v) {
             Ok(data) => {
                 *state.device_id.lock().unwrap() = Some(p.device_id);
-                state.replace_session(Some(Session { client, base: p.base, token: p.token }));
+                state.replace_session(Some(Session { client, base: p.base.clone(), token: p.token }));
                 SessionOk {
                     ok: true,
+                    base: Some(p.base),
                     user: Some(data.clone()),
                     server_name: Some(p.server_name.clone()),
                     error: None,
@@ -387,22 +396,43 @@ pub fn restore_session(state: State<AppState>) -> SessionOk {
                 eprintln!("[restore] token rejected: {e}");
                 state.replace_session(None);
                 clear_persist();
-                SessionOk { ok: false, user: None, server_name: None, error: Some(e) }
+                SessionOk { ok: false, base: None, user: None, server_name: None, error: Some(e) }
             }
         },
         Err(e) => {
             eprintln!("[restore] network error: {e}");
             // 网络不通：保留持久化，允许离线打开（数据拉取会失败并提示）
             *state.device_id.lock().unwrap() = Some(p.device_id);
-            state.replace_session(Some(Session { client, base: p.base, token: p.token }));
+            state.replace_session(Some(Session { client, base: p.base.clone(), token: p.token }));
             SessionOk {
                 ok: true,
+                base: Some(p.base),
                 user: Some(json!({"name": p.user_name, "offline": true})),
                 server_name: Some(p.server_name.clone()),
                 error: Some(format!("offline: {e}")),
             }
         }
     }
+}
+
+/// Resolve only the configured session endpoint using the local system resolver.
+#[tauri::command]
+pub async fn resolve_server_ips(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let base = state.session().ok_or("未连接服务器")?.base;
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::net::ToSocketAddrs;
+
+        let url = url::Url::parse(&base).map_err(|_| "服务器地址无效")?;
+        let host = url.host_str().ok_or("服务器地址无效")?.trim_matches(['[', ']']);
+        let port = url.port_or_known_default().ok_or("服务器端口无效")?;
+        let mut ips: Vec<_> = (host, port).to_socket_addrs()
+            .map_err(|_| "服务器地址解析失败")?
+            .map(|addr| addr.ip().to_string())
+            .collect();
+        ips.sort_unstable();
+        ips.dedup();
+        Ok(ips)
+    }).await.map_err(|_| "服务器地址解析失败".to_string())?
 }
 
 /* ============ 命令：logout ============ */
@@ -637,6 +667,7 @@ mod tests {
     #[test]
     fn parse_base_ok() {
         assert_eq!(parse_base("192.0.2.10:5666").unwrap(), "https://192.0.2.10:5667");
+        assert_eq!(parse_base("[::1]:5666").unwrap(), "https://[::1]:5667");
         assert_eq!(parse_base("nas.local").unwrap(), "https://nas.local:5667");
         assert_eq!(parse_base("https://nas.local:5667").unwrap(), "https://nas.local:5667");
     }

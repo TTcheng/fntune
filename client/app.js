@@ -9,7 +9,7 @@ const UNSCRAPED = new Set(['s4', 's7', 's12', 's15', 's20', 's21', 's23']);
 const store = {
   libraryStatus: 'loading',
   route: 'home', nav: 'home', params: {}, overlay: null, bare: false, max: false,
-  theme: 'dark', accent: 'red', online: true, conn: '局域网',
+  theme: 'dark', accent: 'red', online: false, conn: '未连接', serverBase: '',
   now: 's0', playing: true, pos: 118, vol: 64, mute: false, mode: 'seq',
   queue: QUEUE.map(s => s.id), past: QUEUE_PAST.map(s => s.id), qReorder: false,
   favs: new Set(SONGS.filter(s => s.fav).map(s => s.id)),
@@ -33,7 +33,7 @@ const store = {
   detail: { album: null, artist: null, playlist: null, genre: null },
   searchResult: null, searchBusy: false,
   libDirs: null, libDirCur: '', libDirSubs: [],
-  login: { conn: '局域网', addr: '192.0.2.10:5666', user: '', pass: '', mode: 'music' },
+  login: { addr: '', user: '', pass: '', mode: 'music' },
   users: USERS.map(u => ({ n: u[0], r: u[1], t: u[2], on: u[0] === 'demo' }))
 };
 
@@ -44,10 +44,11 @@ const NAV_SRV = [['musicset', '音乐库管理', 'server'], ['users', '用户管
 const navCount = id => ({ library: SONGS.length.toLocaleString(), albums: ALBUMS.length, artists: ARTISTS.length, genres: GENRES.length, folders: store.folders.length + 3, favorites: store.favs.size, playlists: store.playlists.length, recent: store.recent.length }[id]);
 
 function titlebarHTML() {
+  const type = store.serverConnectionType;
   return `
   <span class="tb-logo" data-act="nav" data-arg="home" title="飞牛音乐">${ic('note', 12, 'stroke-width="2.2"')}</span>
   <span class="tb-title">飞牛音乐</span>
-  <span class="tb-server" data-act="srv" title="服务器连接">${store.online ? '<span class="dot"></span>' : '<span class="dot" style="background:#ffb454;box-shadow:0 0 0 3px rgba(255,180,84,.18)"></span>'}${esc(store.serverName || 'Demo-NAS')} · ${esc(store.conn)}</span>
+  <span class="tb-server" data-act="srv" title="服务器连接">${store.online ? '<span class="dot"></span>' : '<span class="dot" style="background:#ffb454;box-shadow:0 0 0 3px rgba(255,180,84,.18)"></span>'}${esc(store.serverName || 'fnOS')} · ${esc(store.conn)}${type ? ' · ' + esc(type) : ''}</span>
   <label class="tb-search${store.route === 'search' ? ' focus' : ''}">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" value="${esc(store.search.q)}" autocomplete="off" spellcheck="false"><kbd>Ctrl F</kbd></label>
   <div class="tb-right">
     <span class="tb-btn" data-act="nav" data-arg="settings" title="设置">${ic('settings', 17)}</span>
@@ -491,7 +492,7 @@ VIEWS.settings = () => {
     关于: `
     <div class="card2" style="padding:18px 16px">
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px"><span class="tb-logo" style="width:44px;height:44px;border-radius:12px">${ic('note', 22, 'stroke-width="2.2"')}</span><div><div style="font-size:16px;font-weight:600">飞牛音乐 桌面版</div><div style="font-size:12px;color:var(--text-3);margin-top:2px">版本 1.1.19 · Windows 11 · 设计原型</div></div></div>
-      ${row2('服务器', 'Demo-NAS · ' + esc(store.conn) + ' · fnOS', btn('重新连接', 'refresh', 'sm', 'reconnect'))}
+      ${row2('服务器', esc(store.serverName || 'fnOS') + ' · ' + esc(store.conn), btn('重新连接', 'refresh', 'sm', 'reconnect'))}
       ${row2('账号', esc(store.login.user) + ' · ' + (store.login.mode === 'nas' ? 'NAS 账号' : '独立音乐账号'), btn('切换账号', 'user', 'sm', 'login'))}
       ${row2('快捷键', '查看全部键盘操作', btn('查看', 'info', 'sm', 'shortcuts'))}
       ${row2('检查更新', '已是最新版本', btn('检查', 'refresh', 'sm', 'toast', '已是最新版本 1.1.19'))}
@@ -542,19 +543,17 @@ VIEWS.users = () => `
   <div class="card2">
     ${row2('独立音乐账号', '不依赖 NAS 账号，单独登录飞牛音乐', sw(true, 'toast', '已开启独立音乐账号'))}
     ${row2('多设备同步', '收藏、歌单与播放位置跨设备同步', sw(true, 'toast', '已开启多设备同步'))}
-    ${row2('远程播放', '允许局域网与公网设备连接播放', sw(store.conn !== '离线', 'toggle', 'remote'))}
   </div>
 </div>`;
 
 VIEWS.srvset = () => `
 <div class="page">
-  <div class="page-head"><div><h1>服务器设置</h1><p>Demo-NAS · fnOS · 192.0.2.10:5666</p></div>
+  <div class="page-head"><div><h1>服务器设置</h1><p>${esc(store.serverName || 'fnOS')}</p></div>
     ${headActions(btn('重新连接', 'refresh', '', 'reconnect'))}</div>
   <div class="card2">
-    ${row2('连接方式', '直接连接 / 局域网 / 公网 / 中继', seg(['直接连接', '局域网', '公网', '中继'], store.conn, 'setconn'))}
-    ${row2('服务器地址', 'fnOS 音乐服务地址', `<span class="field" style="width:280px;margin:0"><span>${esc(store.login.addr)}</span></span>`)}
-    ${row2('连接状态', store.online ? '在线 · 延迟 4 ms' : '离线 · 正在重连', `<span class="tag accent">${store.online ? '在线' : '离线'}</span>`)}
-    ${row2('离线模式', '仅播放已缓存与已下载的歌曲', sw(!store.online, 'toggle', 'offline'))}
+    ${row2('连接方式', '根据服务器地址和 DNS 解析结果识别', `<span class="tag">${esc(store.serverConnectionType || '—')}</span>`)}
+    ${row2('服务器地址', 'fnOS 音乐服务地址', `<span class="field" style="width:280px;margin:0"><span>${esc(store.serverBase || '—')}</span></span>`)}
+    ${row2('连接状态', '', `<span class="tag accent">${esc(store.conn)}</span>`)}
   </div>
   <div class="card2">
     ${row2('转码', '服务器端转码 · 上限 ' + esc(store.set.bitrate), seg(['原档', '320k', '192k', '128k'], store.set.bitrate, 'setopt:bitrate'))}
@@ -679,24 +678,40 @@ function ctxHTML() {
     : c.kind === 'playlist' ? [it('播放全部', 'play', 'playall', 'pl:' + c.id), it('加入播放列表', 'queue', 'queueadd', 'pl:' + c.id), it('重命名', 'edit', 'renamepl', c.id), it('删除歌单', 'trash', 'delpl', c.id)]
     : c.kind === 'user' ? [it('切换账号', 'user', 'login'), it('账号设置', 'settings', 'nav', 'settings'), it('退出登录', 'lock', 'logout')]
     : [it('刷新', 'refresh', 'rerender'), it('音乐漫游', 'sparkle', 'roam'), it('新建歌单', 'plus', 'newpl')];
-  return `<div class="ctx" style="left:${c.x}px;top:${c.y}px" data-stop="1">${body.join('')}</div>`;
+  return `<div class="ctx" data-stop="1">${body.join('')}</div>`;
 }
+
+function positionContextMenu(menu, win) {
+  const c = store.ctx;
+  let { x, y } = c;
+  if (c.kind === 'user') {
+    const anchor = win.querySelector('.sb-user').getBoundingClientRect();
+    const frame = win.getBoundingClientRect();
+    x = anchor.left - frame.left - win.clientLeft;
+    y = anchor.top - frame.top - win.clientTop - menu.offsetHeight - 8;
+  }
+  menu.style.left = `${Math.max(0, Math.min(x, win.clientWidth - menu.offsetWidth))}px`;
+  menu.style.top = `${Math.max(0, Math.min(y, win.clientHeight - menu.offsetHeight))}px`;
+}
+
+window.addEventListener('resize', () => {
+  const menu = $('#win > .ctx');
+  if (menu && store.ctx?.kind === 'user') positionContextMenu(menu, $('#win'));
+});
 
 function loginHTML() {
   const l = store.login;
   return `
 <div class="login">
-  <div class="art"><div class="cover">${coverSVG(ALBUMS[0].t, ALBUMS[0].pal)}</div>
+  <div class="art"><div class="cover">${coverSVG(ALBUMS[0]?.t || 'FnTune', ALBUMS[0]?.pal || PALS[0])}</div>
     <h2>你的音乐，<br>在 NAS 上，<br>在每一台设备上。</h2>
     <p>飞牛音乐把 NAS 本地音乐、网盘与远程设备聚合为一个音乐库，自动刮削封面与歌词。</p>
     <div class="feats"><span>${ic('sparkle', 13)}自动刮削</span><span>${ic('cd', 13)}整轨 CUE</span><span>${ic('wave', 13)}DSD / Hi-Res</span><span>${ic('cloud', 13)}远程播放</span></div></div>
   <div class="form">
     <div class="brand"><span class="tb-logo">${ic('note', 12, 'stroke-width="2.2"')}</span>飞牛音乐</div>
     <h1>登录</h1><div class="sub">连接到你的飞牛 NAS 音乐服务</div>
-    <div class="lbl">连接方式</div>
-    <div class="conn">${[['直接连接', '本机 fnOS'], ['局域网', '192.0.2.10'], ['公网', '需公网地址'], ['中继', '免端口映射']].map(([n, d]) => `<div class="c${l.conn === n ? ' on' : ''}" data-act="loginconn" data-arg="${n}"><b>${n}</b><span class="st">${l.conn === n ? ic('check', 12) : ''}${d}</span></div>`).join('')}</div>
     <div class="lbl">服务器地址</div>
-    <label class="field"><span class="ic">${ic('globe', 16)}</span><input class="inp" data-login="addr" value="${esc(l.addr)}" spellcheck="false"></label>
+    <label class="field"><span class="ic">${ic('globe', 16)}</span><input class="inp" data-login="addr" placeholder="nas.local:5667" value="${esc(l.addr)}" spellcheck="false"></label>
     <div class="lbl">账号类型</div>
     <div class="conn" style="grid-template-columns:1fr 1fr">${[['nas', 'NAS 账号', '与 fnOS 账号一致'], ['music', '独立音乐账号', '仅音乐服务']].map(([k, n, d]) => `<div class="c${l.mode === k ? ' on' : ''}" data-act="loginmode" data-arg="${k}"><b>${n}</b><span class="st">${d}</span></div>`).join('')}</div>
     <div class="lbl">用户名</div>
@@ -773,9 +788,12 @@ function render() {
     box.innerHTML = OVERLAYS[ov]();
     $('#win').appendChild(box);
   }
-  const ctx = document.createElement('div');
-  ctx.innerHTML = ctxHTML();
-  if (ctx.firstChild) $('#win').appendChild(ctx.firstChild);
+  const win = $('#win');
+  win.querySelector(':scope > .ctx')?.remove();
+  if (store.ctx) {
+    win.insertAdjacentHTML('beforeend', ctxHTML());
+    positionContextMenu(win.lastElementChild, win);
+  }
   document.querySelectorAll('#win > .toast, #win > .hintbar').forEach(n => n.remove());
   $('#win').insertAdjacentHTML('beforeend', toastHTML() + hintHTML());
   if (ov === 'palette') { const i = $('#palq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
@@ -912,6 +930,7 @@ const idsOf = spec => {
   if (k === 'cue') return allSongs().filter(s => s.cue).map(s => s.id);
   return ALBUM_TRACKS[spec] ? ALBUM_TRACKS[spec].map(s => s.id) : [];
 };
+let oauthAddress = '';
 const ACT = {
   nav: a => { go(a); if (a === 'musicset' && FN.hasTauri && !store.libDirs) FN.authedDirs().then(list => { store.libDirs = list; rerender(); }); },
   openalbum: (a) => {
@@ -987,7 +1006,7 @@ const ACT = {
   accent: () => { const k = ACCENTS.map(a => a[0]), i = k.indexOf(store.accent); store.accent = k[(i + 1) % k.length]; rerender(); },
   setaccent: a => { store.accent = a; rerender(); },
   settheme: a => { store.set.theme = { 暗色: 'dark', 亮色: 'light', 跟随系统: 'auto' }[a]; if (a !== '跟随系统') store.theme = store.set.theme; else toast('已跟随系统主题'); rerender(); },
-  toggle: a => { if (a === 'offline') { store.online = !store.online; store.conn = store.online ? '局域网' : '离线'; } else if (a === 'remote') { store.conn = store.conn === '离线' ? '局域网' : '离线'; store.online = store.conn !== '离线'; } else store.set[a] = !store.set[a]; rerender(); },
+  toggle: a => { store.set[a] = !store.set[a]; rerender(); },
   setopt: a => {
     const [k, v] = a.split(':');
     if (k === 'autoCache') store.set.autoCache = v === '关闭' ? 0 : parseInt(v);
@@ -1078,9 +1097,8 @@ const ACT = {
   adduser: () => { store.modal = { type: 'adduser', title: '添加用户' }; rerender(); },
   rmfolder: a => { store.modal = { type: 'confirm', title: '移除文件夹', text: `确定从音乐库移除「${a}」？歌曲文件不会被删除。`, ok: '移除', onok: 'rmfolder', arg: a }; rerender(); },
   switchuser: a => { store.users.forEach(u => u.on = u.n === a); store.login.user = a; toast('已切换到 ' + a); rerender(); },
-  setconn: a => { store.conn = a; store.online = a !== '离线'; rerender(); },
   reconnect: () => {
-    if (!FN.hasTauri) { store.online = true; store.conn = '局域网'; toast('已重新连接 Demo-NAS'); return rerender(); }
+    if (!FN.hasTauri) { store.online = true; store.conn = '已连接'; toast('已重新连接'); return rerender(); }
     if (store.libraryStatus === 'loading') return;
     const request = FN.loadLibrary({ preservePlayback: true });
     rerender();
@@ -1092,19 +1110,21 @@ const ACT = {
     if (!FN.hasTauri) { toast('已退出登录'); return doLogin(); }
     FN.logout().then(() => { toast('已退出登录'); location.reload(); }).catch(doLogin);
   },
-  loginconn: a => { store.login.conn = a; store.login.addr = { 直接连接: '127.0.0.1:5667', 局域网: '192.0.2.10:5666', 公网: 'nas.example.com:5667', 中继: 'relay.fnos.cn/demo' }[a]; rerender(); },
   loginmode: a => { store.login.mode = a; rerender(); },
   oauthlogin: () => {
     if (!FN.hasTauri) return toast('仅桌面客户端支持 NAS 账号登录');
     const l = store.login;
     if (!l.addr.trim()) return toast('请先填写服务器地址');
     store.loginBusy = true; rerender();
-    FN.oauthStart(l.addr).then(() => {
+    const addr = l.addr;
+    oauthAddress = addr;
+    FN.oauthStart(addr).then(() => {
       store.loginBusy = false;
       toast('请在弹出的窗口中完成授权');
       rerender();
     }).catch(e => {
       store.loginBusy = false;
+      if (oauthAddress === addr) oauthAddress = '';
       toast('无法打开授权窗口：' + (e.message || e));
       rerender();
     });
@@ -1114,7 +1134,10 @@ const ACT = {
     if (!FN.hasTauri) { // 原型环境：维持 mock 行为
       if (!l.user.trim()) return toast('请输入用户名');
       if (!l.pass) return toast('请输入密码');
-      store.conn = l.conn; store.online = true; store.overlay = null;
+      const address = FN.parseAddress(l.addr);
+      if (!address.ok) return toast(address.err);
+      FN.setServer({ base: address.base, server_name: 'Demo-NAS' });
+      store.conn = '已连接'; store.online = true; store.overlay = null;
       toast('登录成功 · ' + l.user);
       rerender(); return;
     }
@@ -1126,7 +1149,7 @@ const ACT = {
       store.loginBusy = false;
       store.conn = '已连接'; store.online = true; store.overlay = null;
       store.login.user = (r.user && r.user.name) || l.user;
-      store.serverName = r.serverName || 'fnOS';
+      FN.setServer(r);
       toast('登录成功 · ' + store.login.user);
       const request = FN.loadLibrary();
       rerender();
@@ -1143,7 +1166,7 @@ const ACT = {
     // 已废弃：启动直接恢复上次位置（暂停态），不再询问
     store.overlay = null; rerender();
   },
-  usermenu: () => { store.ctx = { kind: 'user', x: 150, y: 690 }; rerender(); },
+  usermenu: () => { store.ctx = { kind: 'user' }; rerender(); },
   srv: () => { go('srvset'); },
   shortcuts: () => { store.modal = { type: 'shortcuts', title: '快捷键' }; rerender(); },
   hintclose: () => { store.hint = null; rerender(); },
@@ -1354,7 +1377,11 @@ window.addEventListener('beforeunload', () => { if (FN.hasTauri) FN.savePlayback
 /* NAS OAuth 回调：Rust 拦截 fnmusic://oauth?code=… 后调用此函数 */
 window.__FN_OAUTH_CODE = async function (code) {
   try {
-    const data = await FN.oauthExchange(code, store.login.addr);
+    if (!oauthAddress) return;
+    const addr = oauthAddress;
+    oauthAddress = '';
+    const data = await FN.oauthExchange(code, addr);
+    FN.setServer(data);
     store.login.user = (data && data.user && data.user.name) || store.login.user;
     store.conn = '已连接'; store.online = true; store.overlay = null;
     toast('登录成功 · ' + store.login.user);

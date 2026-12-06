@@ -20,8 +20,8 @@ const FN = (() => {
     else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return { ok: false, err: '仅支持 http/https 地址' };
     if (/[\/?#%@]/.test(rest)) return { ok: false, err: '地址只能包含主机与端口' };
     let host, port = null;
-    const m6 = rest.match(/^\[([0-9a-f:]+)\](?::(\d+))?$/i);
-    if (m6) { host = m6[1]; port = m6[2]; }
+    const m6 = rest.match(/^\[([0-9a-f:.]+)\](?::(\d+))?$/i);
+    if (m6) { host = m6[1]; port = m6[2] ?? null; }
     else {
       const idx = rest.lastIndexOf(':');
       if (idx > -1 && rest.indexOf(':') === idx) { host = rest.slice(0, idx); port = rest.slice(idx + 1); }
@@ -32,13 +32,67 @@ const FN = (() => {
     const domain = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
     const v4 = host.split('.');
     const isV4 = v4.length === 4 && v4.every(o => /^\d{1,3}$/.test(o) && +o <= 255);
-    const isV6 = /^[0-9a-f:]{2,45}$/i.test(host) && host.includes(':');
+    const isV6 = !!m6;
+    if (isV6) {
+      try { new URL(`https://[${host}]`); } catch { return { ok: false, err: 'IPv6 地址不合法' }; }
+    }
     if (!domain.test(host) && !isV4 && !isV6) return { ok: false, err: '主机名不合法' };
     let p = null;
     if (port !== null && port !== '') { p = +port; if (!Number.isInteger(p) || p < 1 || p > 65535) return { ok: false, err: '端口需在 1–65535' }; }
     // fnOS 约定：5666 http → 302 → https 5667；统一以 https:5667 为 API 基址
     const apiPort = p === null ? 5667 : (p === 5666 ? 5667 : p);
-    return { ok: true, host, port: p, apiPort, scheme, base: `${scheme || 'https'}://${host}:${apiPort}` };
+    return { ok: true, host, port: p, apiPort, scheme, base: `https://${isV6 ? `[${host}]` : host}:${apiPort}` };
+  }
+
+  function connectionType(base) {
+    if (!base) return '';
+    let host;
+    try { host = new URL(base).hostname.toLowerCase().replace(/\.$/, ''); }
+    catch { return ''; }
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]') return '本机';
+    // IPv4-mapped IPv6 uses the same address classification as IPv4.
+    const mapped = host.match(/^\[::ffff:([0-9a-f]+):([0-9a-f]+)\]$/);
+    if (mapped) {
+      host = mapped.slice(1).flatMap(part => {
+        const n = parseInt(part, 16);
+        return [n >> 8, n & 255];
+      }).join('.');
+    }
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+      const [a, b] = host.split('.').map(Number);
+      if (a === 127) return '本机';
+      if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return '局域网';
+      return '公网地址';
+    }
+    if (host.startsWith('[')) return /^\[(?:f[cd]|fe[89ab])/.test(host) ? '局域网' : '公网地址';
+    return '域名连接';
+  }
+
+  function classifyResolvedIps(ips) {
+    const types = new Set(ips.map(ip => connectionType(`https://${ip.includes(':') ? `[${ip}]` : ip}`)).filter(Boolean));
+    if (types.size > 1) return '混合地址';
+    return types.values().next().value || '域名连接';
+  }
+
+  let resolutionId = 0;
+  async function refreshConnectionType() {
+    const id = ++resolutionId;
+    const base = store.serverBase;
+    if (!hasTauri || connectionType(base) !== '域名连接') return false;
+    let type;
+    try { type = classifyResolvedIps(await invoke('resolve_server_ips')); }
+    catch { type = '域名连接'; }
+    if (id !== resolutionId || base !== store.serverBase || type === store.serverConnectionType) return false;
+    store.serverConnectionType = type;
+    return true;
+  }
+
+  function setServer(session) {
+    ++resolutionId;
+    store.serverBase = session.base || '';
+    store.serverName = session.server_name || 'fnOS';
+    store.serverConnectionType = connectionType(store.serverBase);
+    if (session.base) store.login.addr = session.base;
   }
 
   /* ============ 通用映射（纯函数，net.test.mjs 覆盖） ============ */
@@ -135,7 +189,7 @@ const FN = (() => {
   async function probe(addr) {
     const a = parseAddress(addr);
     if (!a.ok) throw new Error(a.err);
-    const cfg = await invoke('probe', { addr });
+    const cfg = await invoke('probe', { addr: a.base });
     return cfg; // {serverName, serverVersion, initialized}
   }
   async function login(addr, username, password) {
@@ -143,8 +197,8 @@ const FN = (() => {
     if (!a.ok) throw new Error(a.err);
     if (!username.trim()) throw new Error('请输入用户名');
     if (!password) throw new Error('请输入密码');
-    const r = await invoke('login', { addr, username: username.trim(), password });
-    return r; // {user:{name,...}, serverName, serverVersion}
+    const r = await invoke('login', { addr: a.base, username: username.trim(), password });
+    return r; // {user, base, server_name, server_version}
   }
   async function restoreSession() { return invoke('restore_session'); }
   async function logout() {
@@ -155,12 +209,15 @@ const FN = (() => {
   /* ============ NAS 账号（OAuth）登录 ============ */
   async function oauthStart(addr) {
     if (!hasTauri) throw new Error('仅桌面客户端支持');
-    await invoke('oauth_start', { addr });
+    const a = parseAddress(addr);
+    if (!a.ok) throw new Error(a.err);
+    await invoke('oauth_start', { addr: a.base });
   }
   async function oauthExchange(code, addr) {
     if (!hasTauri) throw new Error('仅桌面客户端支持');
-    const data = await invoke('oauth_exchange', { code, addr });
-    return data;   // { userToken, user }
+    const a = parseAddress(addr);
+    if (!a.ok) throw new Error(a.err);
+    return invoke('oauth_exchange', { code, addr: a.base });
   }
 
   /* 播放状态持久化（Rust 侧 store.json） */
@@ -711,6 +768,8 @@ const FN = (() => {
     const saved = preservePlayback ? savePlayback() : null;
     store.libraryStatus = 'loading';
     store.conn = '连接中…';
+    // ponytail: refresh on session load or reconnect. DNS does not identify the selected peer.
+    refreshConnectionType().then(changed => { if (changed) rerender(); });
     try {
       await saved;
       await pauseReal();
@@ -758,7 +817,7 @@ const FN = (() => {
       return true;
     }
     store.login.user = (sess.user && sess.user.name) || '用户';
-    store.serverName = sess.serverName || 'fnOS';
+    setServer(sess);
     try {
       await loadLibrary();
       reportErr('HYDRATE_OK');
@@ -820,7 +879,7 @@ const FN = (() => {
   window.addEventListener('error', e => reportErr('JSERR ' + (e.message || '?') + ' @' + String(e.filename || '').split('/').pop() + ':' + e.lineno));
   window.addEventListener('unhandledrejection', e => reportErr('REJECT ' + (e.reason && e.reason.message || e.reason)));
   return {
-    hasTauri, parseAddress, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum,
+    hasTauri, parseAddress, connectionType, classifyResolvedIps, setServer, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum,
     api, GET, POST, probe, login, restoreSession, logout, loadLibrary,
     mediaUrl, coverUrl, coverHTML, playReal, pauseReal, seekReal, volumeReal, tickReal,
     favToggle, boot, playable, fillLogin, reportErr, playbackState, savePlayback, loadPlayback, scheduleSave,

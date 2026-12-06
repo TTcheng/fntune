@@ -185,5 +185,5 @@ pub async fn oauth_exchange(
         &device_id,
     )?;
 
-    Ok(data)
+    Ok(serde_json::json!({ "base": base, "user": { "name": user_name }, "server_name": "fnOS" }))
 }

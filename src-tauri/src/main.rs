@@ -171,6 +171,7 @@ fn main() {
             api::probe,
             api::login,
             api::restore_session,
+            api::resolve_server_ips,
             api::logout,
             api::api,
             api::probe_report,

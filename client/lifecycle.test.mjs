@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = readFileSync(new URL('./net.js', import.meta.url), 'utf8');
-const bind = new Function('window', 'store', 'Audio', 'setInterval', 'toast', src + `
+const bind = new Function('window', 'store', 'Audio', 'setInterval', 'toast', 'rerender', src + `
 function songById(id) { return SONGS.find(song => song.id === id); }
 const SONGS = [], ALBUMS = [], ARTISTS = [], GENRES = [], PLAYLISTS = [], FOLDERS = [], LYRICS = [];
 const MODES = { seq: true };
@@ -27,7 +27,7 @@ function harness(invoke) {
     destroy() { this.destroyed = true; }
   }
   const store = { login: {}, playlists: [], vol: 50 };
-  const fn = bind({ __TAURI__: { core: { invoke } }, Hls, addEventListener() {} }, store, Audio, () => 0, () => {});
+  const fn = bind({ __TAURI__: { core: { invoke } }, Hls, addEventListener() {} }, store, Audio, () => 0, () => {}, () => {});
   return { fn, store, players, audio };
 }
 
@@ -71,7 +71,11 @@ test('switching tracks invalidates an HLS manifest callback and quits the old ta
 test('an unavailable library preserves the restored session and can retry', async () => {
   let offline = true, restores = 0, playbackReads = 0, playbackWrites = 0;
   const { fn, store } = harness(async (cmd) => {
-    if (cmd === 'restore_session') { restores++; return { ok: true, user: { name: 'demo', offline: true } }; }
+    if (cmd === 'restore_session') { restores++; return { ok: true, base: 'https://nas.local:5667', server_name: 'Demo NAS', user: { name: 'demo', offline: true } }; }
+    if (cmd === 'resolve_server_ips') {
+      if (offline) throw new Error('DNS unavailable');
+      return ['192.168.0.1'];
+    }
     if (cmd === 'state_get') { playbackReads++; return null; }
     if (cmd === 'state_set') { playbackWrites++; return; }
     if (cmd !== 'api') return;
@@ -83,11 +87,15 @@ test('an unavailable library preserves the restored session and can retry', asyn
   assert.equal(store.libraryStatus, 'unavailable');
   assert.equal(store.hint.act, 'reconnect');
   assert.equal(store.login.user, 'demo');
+  store.login.addr = 'another.example';
+  assert.equal(store.serverName, 'Demo NAS');
+  assert.equal(store.serverConnectionType, '域名连接');
   await fn.savePlayback();
   assert.equal(playbackWrites, 0);
   offline = false;
   assert.equal(await fn.loadLibrary(), 0);
   assert.equal(store.libraryStatus, 'ready');
+  assert.equal(store.serverConnectionType, '局域网');
   assert.equal(store.hint, null);
   assert.equal(restores, 1);
   assert.equal(playbackReads, 1);
