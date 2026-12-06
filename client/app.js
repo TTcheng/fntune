@@ -133,7 +133,8 @@ const VLIST = new Set(['library', 'albums', 'artists', 'folders', 'recent', 'sea
 
 function vtable(rows, o = {}, key) {
   const list = rows || [];
-  const saved = vstate[key] || { top: 0, h: 900 };
+  const saved = vstate[key] ||= { top: 0, h: 900 };
+  saved.renderedTop = saved.top;
   // 视口内 ± OVERSCAN 行；高度未知时先给一个保守值，render 后按实测高度修正
   const first = Math.max(0, Math.floor(saved.top / ROW_H) - OVERSCAN);
   const last = Math.min(list.length, Math.ceil((saved.top + (saved.h || 900)) / ROW_H) + OVERSCAN);
@@ -145,33 +146,30 @@ function vtable(rows, o = {}, key) {
 }
 function vgrid(list, cell, key) {
   const all = list || [];
-  const n = Math.min(all.length, vstate[key] && vstate[key].shown || GRID_BATCH);
+  const state = vstate[key] ||= { top: 0 };
+  state.gridSize = all.length;
+  const n = Math.min(all.length, state.shown || GRID_BATCH);
   return all.slice(0, n).map(cell).join('') || '<div class="empty">暂无内容</div>';
 }
 /* 内容区滚动：表格重算窗口，网格按需追加。挂在 document 上（内容区会被整页重绘） */
 document.addEventListener('scroll', e => {
   const page = e.target;
-  if (!page || !page.classList || !page.classList.contains('vscroll')) return;
+  if (!page || !page.classList || !page.matches('#content > .page[data-vkey]')) return;
   const key = page.dataset.vkey;
   if (!key) return;
-  const cur = vstate[key] || { top: 0, h: page.clientHeight, shown: GRID_BATCH };
-  const atEnd = page.scrollTop + page.clientHeight >= page.scrollHeight - 400;
-  const nextShown = atEnd ? Math.min((cur.shown || GRID_BATCH) + GRID_BATCH, 1e6) : (cur.shown || GRID_BATCH);
-  const changed = Math.abs(cur.top - page.scrollTop) > ROW_H * 4 || nextShown !== (cur.shown || GRID_BATCH);
-  vstate[key] = { top: page.scrollTop, h: page.clientHeight, shown: nextShown };
-  if (changed) rerenderKeepScroll();
-}, true);
-let scrollLock = false;
-function rerenderKeepScroll() {
-  if (scrollLock) return;
-  scrollLock = true;
-  try { render(); } finally { scrollLock = false; }
-  const page = $('#content .page.vscroll');
-  if (page && page.dataset.vkey) {
-    const st = vstate[page.dataset.vkey];
-    if (st) page.scrollTop = st.top;
+  const state = vstate[key];
+  if (!state) return;
+  state.top = page.scrollTop;
+  state.h = page.clientHeight;
+  const atEnd = state.top + state.h >= page.scrollHeight - 400;
+  const shown = state.shown || GRID_BATCH;
+  if (atEnd && state.gridSize > shown) {
+    state.shown = Math.min(shown + GRID_BATCH, state.gridSize);
+    render();
+  } else if (state.renderedTop != null && Math.abs(state.renderedTop - state.top) >= ROW_H * 4) {
+    render();
   }
-}
+}, true);
 
 function songTable(rows, o = {}) {
   const cols = o.cover ? [4, 29, 14, 17, 7.5, 11, 5, 5] : [4, 32, 15, 20, 7.5, 12, 4.5, 4.5];
@@ -841,15 +839,17 @@ function render() {
   $('#titlebar').innerHTML = titlebarHTML();
   $('#sidebar').innerHTML = sidebarHTML();
   try {
+    const state = vstate[view];
+    if (state) { delete state.gridSize; delete state.renderedTop; }
     $('#content').innerHTML = libraryBlocked
       ? `<div class="page"><p>${({ loading: '正在加载音乐库…', unavailable: '音乐库暂不可用', 'signed-out': '请登录以访问音乐库' })[store.libraryStatus]}</p></div>`
       : VIEWS[view]();
     const page = $('#content .page');
-    if (page && VLIST.has(view) && !libraryBlocked) {
-      page.classList.add('vscroll');
+    if (page && !libraryBlocked) {
+      const st = vstate[view] ||= { top: 0 };
+      if (VLIST.has(view)) page.classList.add('vscroll');
       page.dataset.vkey = view;
-      const st = vstate[view];
-      if (st) page.scrollTop = st.top;
+      page.scrollTop = st.top;
     }
   } catch (e) {
     if (FN && FN.reportErr) FN.reportErr('RENDER_ERR view=' + view + ' ' + (e.message || e) + ' | ' + (e.stack || '').split('\n')[1]);
@@ -1352,6 +1352,19 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'f') {
+    e.preventDefault();
+    if (store.modal || store.overlay === 'login') return;
+    if (store.route !== 'search' || store.overlay || store.ctx) {
+      store.overlay = null;
+      store.ctx = null;
+      go('search', {}, 'search');
+    }
+    store.keepFocus = true;
+    $('#q')?.focus({ preventScroll: true });
+    return;
+  }
   const typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
   if (e.key === 'Escape') {
     if (store.modal) store.modal = null;
@@ -1367,9 +1380,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (typing) return;
-  const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'k') { e.preventDefault(); store.overlay = store.overlay === 'palette' ? null : 'palette'; store.pal = { q: '', sel: 0 }; rerender(); }
-  else if ((e.ctrlKey || e.metaKey) && k === 'f') { e.preventDefault(); const q = $('#q'); if (q) { go('search', {}, 'search'); store.keepFocus = true; const q2 = $('#q'); if (q2) q2.focus(); } }
   else if ((e.ctrlKey || e.metaKey) && k === 'p') { e.preventDefault(); store.overlay = store.overlay === 'queue' ? null : 'queue'; rerender(); }
   else if ((e.ctrlKey || e.metaKey) && k === ',') { e.preventDefault(); go('settings'); }
   else if (e.key === ' ') { e.preventDefault(); dispatch('playtoggle'); }

@@ -88,9 +88,7 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .sb-user .n{font-size:13px;font-weight:600;line-height:17px}
 .sb-user .r{font-size:11.5px;color:var(--text-3);line-height:16px}
 .content{position:relative;flex:1;min-width:0;overflow:hidden}
-.page{padding:20px 28px 24px;height:100%;overflow:hidden}
-/* 列表类视图：整页纵向滚动（原先 overflow:hidden + 行数截断，只能看到前 13 行） */
-.page.vscroll{overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable}
+.page{padding:20px 28px 24px;height:100%;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable}
 .page.vscroll::-webkit-scrollbar{width:10px}
 .page.vscroll::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:5px;border:3px solid transparent;background-clip:content-box}
 .page.vscroll::-webkit-scrollbar-thumb:hover{background:var(--text-3);border:3px solid transparent;background-clip:content-box}
@@ -340,7 +338,7 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .set{display:flex;gap:24px;height:100%}
 .set .menu{width:196px;flex:none}
 .set .menu .nav{height:38px}
-.set .pane{flex:1;min-width:0;overflow:hidden}
+.set .pane{flex:1;min-width:0}
 .card2{background:var(--glass);border:1px solid var(--line);border-radius:var(--r-l);padding:4px 16px;margin-bottom:14px}
 .row2{display:flex;align-items:center;gap:14px;min-height:52px;padding:10px 0;border-bottom:1px solid var(--line)}
 .row2:last-child{border-bottom:0}
