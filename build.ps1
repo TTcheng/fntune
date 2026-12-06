@@ -10,7 +10,7 @@
       4. 把产物复制到 ./dist
 
     工具链查找顺序（任一命中即用）：
-      cargo      : PATH -> CARGO_HOME -> %USERPROFILE%\.cargo\bin -> D:\Environment\cargo\bin
+      cargo      : CARGO_HOME -> PATH -> %USERPROFILE%\.cargo\bin -> D:\Environment\cargo\bin
       RUSTUP_HOME: %RUSTUP_HOME% -> D:\Environment\rustup -> %USERPROFILE%\.rustup
       MSVC       : vswhere 查询 -> 常见安装目录
       Windows SDK: 由 vcvarsall.bat 自动设置
@@ -22,7 +22,7 @@
     跳过测试（仅打包）
 
 .PARAMETER SkipBundle
-    只编译 exe，不打 NSIS 安装包（更快）
+    只生成 exe，跳过 NSIS 打包
 
 .PARAMETER Clean
     打包前 cargo clean
@@ -69,23 +69,14 @@ function Find-Cargo {
 
 # ------------------------------------------------- 探测 rustup / cargo 根目录
 function Setup-RustHome {
-    if (-not $env:RUSTUP_HOME) {
-        foreach ($rh in @('D:\Environment\rustup', (Join-Path $env:USERPROFILE '.rustup'))) {
-            if (Test-Path $rh) { $env:RUSTUP_HOME = $rh; break }
+    $bin = Split-Path $script:cargoFound -Parent
+    if ($script:cargoFound -ieq 'D:\Environment\cargoin\cargo.exe') {
+        if (-not $env:CARGO_HOME) { $env:CARGO_HOME = Split-Path $bin -Parent }
+        if (-not $env:RUSTUP_HOME -and (Test-Path 'D:\Environmentustup	oolchains' -PathType Container)) {
+            $env:RUSTUP_HOME = 'D:\Environmentustup'
         }
     }
-    if (-not $env:CARGO_HOME) {
-        foreach ($ch in @('D:\Environment\cargo', (Join-Path $env:USERPROFILE '.cargo'))) {
-            if (Test-Path $ch) { $env:CARGO_HOME = $ch; break }
-        }
-    }
-    # rustup 需要 PATH 里能找到 rustup.exe
-    if ($env:CARGO_HOME) {
-        $bin = Join-Path $env:CARGO_HOME 'bin'
-        if ((Test-Path $bin) -and ($env:PATH -notlike "*$bin*")) {
-            $env:PATH = "$bin;$env:PATH"
-        }
-    }
+    $env:PATH = "$bin;$env:PATH"
 }
 
 # ------------------------------------------------------- 找 MSVC / vcvarsall
@@ -117,11 +108,13 @@ function Invoke-InMsvc([string]$Command, [string]$WorkDir) {
     $bat = Join-Path $env:TEMP ("fntune_build_" + [guid]::NewGuid().ToString('N') + '.bat')
     $body = @'
 @echo off
-call "%VCVARS%" x64 >nul 2>&1
+call "%VCVARS%" %ARCH%
+if errorlevel 1 exit /b %ERRORLEVEL%
 cd /d "%WORKDIR%"
+if errorlevel 1 exit /b %ERRORLEVEL%
 %CMD%
 '@
-    $body = $body.Replace('%VCVARS%', $script:vcvarsFound).Replace('%WORKDIR%', $WorkDir).Replace('%CMD%', $Command)
+    $body = $body.Replace('%VCVARS%', $script:vcvarsFound).Replace('%ARCH%', $script:msvcArch).Replace('%WORKDIR%', $WorkDir).Replace('%CMD%', $Command)
     # 追加显式退出码传递（cmd 的 ERRORLEVEL 不会自动成为进程退出码）
     $body = $body + "`r`nexit /b %ERRORLEVEL%`r`n"
     [System.IO.File]::WriteAllText($bat, $body, [System.Text.Encoding]::Default)
@@ -129,7 +122,7 @@ cd /d "%WORKDIR%"
         # 用 cmd /c call，避免带空格路径的引号解析问题。
         # 注意：cmd 的输出会进入 PowerShell 的输出流，若直接 return 会把输出当返回值。
         # 这里用 Out-Host 打印输出，单独返回退出码。
-        & cmd.exe /c "call `"$bat`"" | Out-Host
+        & cmd.exe /d /c "call `"$bat`"" | Out-Host
         return $LASTEXITCODE
     } finally {
         Remove-Item $bat -Force -ErrorAction SilentlyContinue
@@ -157,84 +150,80 @@ if (-not $script:vcvarsFound) {
 }
 Write-Ok "vcvars: $script:vcvarsFound"
 
-# ------------------------------------------------------------------ 测试
+# 固定目标，避免 Cargo 和 Tauri 在不同目录生成产物。
+$target = $env:CARGO_BUILD_TARGET
+if (-not $target) { $target = 'x86_64-pc-windows-msvc' }
+$script:msvcArch = switch ($target) {
+    'x86_64-pc-windows-msvc' { 'x64' }
+    'i686-pc-windows-msvc' { 'x86' }
+    'aarch64-pc-windows-msvc' { 'x64_arm64' }
+    default { throw "不支持的 Windows MSVC 目标：$target" }
+}
+
+Push-Location -LiteralPath $srcTauri
+try {
+    $metadata = & $script:cargoFound metadata --format-version 1 --no-deps --locked
+    if ($LASTEXITCODE -ne 0) { throw 'cargo metadata 失败' }
+    $targetRoot = ($metadata | ConvertFrom-Json).target_directory
+    if (-not $targetRoot -or -not [System.IO.Path]::IsPathRooted($targetRoot)) { throw 'Cargo 未返回有效的产物目录' }
+    $env:CARGO_TARGET_DIR = $targetRoot
+    $cli = & $script:cargoFound tauri --version
+    if ($LASTEXITCODE -ne 0 -or "$cli" -notmatch '^tauri-cli 2\.') { throw '需要 Tauri v2 Cargo CLI' }
+    Write-Ok "$cli · $target"
+} finally {
+    Pop-Location
+}
+
 if (-not $SkipTest) {
     Write-Step '前端测试'
-    $fail = 0
-    $tests = Get-ChildItem (Join-Path $root 'client') -Filter '*.test.mjs' -ErrorAction SilentlyContinue
-    if ($tests) {
-        foreach ($t in $tests) {
-            $out = & node --test $t.FullName 2>&1
-            $code = $LASTEXITCODE
-            $p = ($out | Select-String -Pattern '^. (pass|fail) ' | ForEach-Object { $_.Line.Trim() }) -join '  '
-            Write-Host "    $($t.Name): $p"
-            if ($code -ne 0) { $fail++ ; Write-Fail "$($t.Name) 失败" }
-        }
-        if ($fail -gt 0) { Write-Fail "$fail 个前端测试文件失败"; exit 1 }
-        Write-Ok '前端测试通过'
-    } else {
-        Write-Note '未找到 *.test.mjs，跳过前端测试'
-    }
+    $tests = @(Get-ChildItem -LiteralPath (Join-Path $root 'client') -Filter '*.test.mjs' -File)
+    if (-not $tests) { throw '未找到前端测试' }
+    $testFiles = @($tests | ForEach-Object { $_.FullName })
+    & node --test @testFiles
+    if ($LASTEXITCODE -ne 0) { throw '前端测试失败' }
 
     Write-Step 'Rust 测试'
-    # 注意：cargo 的测试结果输出到 stderr，必须 2>&1 合并，
-    # 否则 PowerShell 只拿到 stdout（空），且 $LASTEXITCODE 取到的是 cmd 的状态
-    $rc = Invoke-InMsvc ("`"$script:cargoFound`" test --quiet 2>&1") $srcTauri
-    if ($rc -ne 0) { Write-Fail 'cargo test 失败'; exit 1 }
-    Write-Ok 'Rust 测试通过'
+    $rc = Invoke-InMsvc ('"{0}" test --locked --target {1} 2>&1' -f $script:cargoFound, $target) $srcTauri
+    if ($rc -ne 0) { throw "cargo test 失败（exit $rc）" }
 }
 
-# ------------------------------------------------------------------ 清理
 if ($Clean) {
     Write-Step '清理（cargo clean）'
-    Invoke-InMsvc ("`"$script:cargoFound`" clean") $srcTauri | Out-Null
-    Write-Ok '已清理'
+    $rc = Invoke-InMsvc ('"{0}" clean --target {1} 2>&1' -f $script:cargoFound, $target) $srcTauri
+    if ($rc -ne 0) { throw "cargo clean 失败（exit $rc）" }
 }
 
-# ------------------------------------------------------------------ 打包
 Write-Step '打包（release）'
-if ($SkipBundle) {
-    $cmd = '"{0}" build --release' -f $script:cargoFound
-} else {
-    $cargoTauri = Join-Path (Split-Path $script:cargoFound -Parent) 'cargo-tauri.exe'
-    if (Test-Path $cargoTauri) {
-        $cmd = "`"$cargoTauri`" build"
-    } else {
-        $cmd = '"{0}" tauri build' -f $script:cargoFound
+$release = Join-Path $targetRoot (Join-Path $target 'release')
+$bundleDir = Join-Path $release 'bundle
+sis'
+# ponytail: 以文件快照验证本次产物。并行发布时应为各构建指定独立的 CARGO_TARGET_DIR。
+$priorInstallers = @{}
+$bundleArgs = '--no-bundle'
+if (-not $SkipBundle) {
+    $bundleArgs = '--bundles nsis'
+    foreach ($file in Get-ChildItem -LiteralPath $bundleDir -Filter '*setup.exe' -File -ErrorAction SilentlyContinue) {
+        $priorInstallers[$file.FullName] = $file.LastWriteTimeUtc.Ticks
     }
 }
+$cmd = '"{0}" tauri build --target {1} {2} -- --locked' -f $script:cargoFound, $target, $bundleArgs
 $rc = Invoke-InMsvc "$cmd 2>&1" $srcTauri
-if ($rc -ne 0) { Write-Fail "打包失败（exit $rc）"; exit 1 }
+if ($rc -ne 0) { throw "打包失败（exit $rc）" }
 
-# ---------------------------------------------------------- 收集产物
 Write-Step '收集产物'
-$targetRoot = $env:CARGO_TARGET_DIR
-if (-not $targetRoot) {
-    $cfg = Join-Path $root '.cargo\config.toml'
-    if (Test-Path $cfg) {
-        $m = Select-String -Path $cfg -Pattern "target-dir\s*=\s*'([^']+)'" | Select-Object -First 1
-        if ($m) {
-            $p = $m.Matches[0].Groups[1].Value
-            if (-not [System.IO.Path]::IsPathRooted($p)) { $p = Join-Path $root $p }
-            $targetRoot = $p
-        }
-    }
+$exe = Join-Path $release 'fntune.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "未找到产物：$exe" }
+if (-not $SkipBundle) {
+    $installers = @(Get-ChildItem -LiteralPath $bundleDir -Filter '*setup.exe' -File -ErrorAction SilentlyContinue |
+        Where-Object { $priorInstallers[$_.FullName] -ne $_.LastWriteTimeUtc.Ticks })
+    if ($installers.Count -ne 1) { throw "预期本次构建生成一个 NSIS 安装包，实际找到 $($installers.Count) 个" }
 }
-if (-not $targetRoot) { $targetRoot = Join-Path $srcTauri 'target' }
-
-$exe = Join-Path $targetRoot 'release\fntune.exe'
-if (-not (Test-Path $exe)) { Write-Fail "未找到产物：$exe"; exit 1 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Copy-Item $exe (Join-Path $OutDir 'FnTune.exe') -Force
+Copy-Item -LiteralPath $exe -Destination (Join-Path $OutDir 'FnTune.exe') -Force
 Write-Ok "FnTune.exe  ->  $OutDir"
-
-$nsis = Get-ChildItem (Join-Path $targetRoot 'release\bundle') -Recurse -Filter '*setup.exe' -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if ($nsis) {
-    Copy-Item $nsis.FullName (Join-Path $OutDir $nsis.Name) -Force
-    Write-Ok "$($nsis.Name)  ->  $OutDir"
+if (-not $SkipBundle) {
+    $installer = $installers[0]
+    Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $OutDir $installer.Name) -Force
+    Write-Ok "$($installer.Name)  ->  $OutDir"
 }
-
-Write-Host "`n完成。" -ForegroundColor Green
-Get-ChildItem $OutDir | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}, LastWriteTime | Format-Table -AutoSize
