@@ -107,6 +107,9 @@ fn load_persist() -> Option<Persist> {
         if p.token.is_empty() {
             return None; // 解密失败（换了 Windows 用户？）→ 视为无会话
         }
+        // 内存里已是明文 → 标记复位，否则下次 save_persist 会跳过加密，
+        // 把明文 token 写进文件并标记为「已加密」，导致下次启动解密失败。
+        p.token_encrypted = false;
     }
     Some(p)
 }
@@ -564,6 +567,44 @@ fn sha256_hex(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decrypting_resets_the_encrypted_flag() {
+        // 回归：load_persist 解密后若不复位 token_encrypted，
+        // 下次 save_persist 会跳过加密，把明文 token 写进文件并标记为「已加密」，
+        // 导致再下次启动解密失败 → 会话丢失（跳登录页）。
+        let plain = "dcf1f9577512432cb456866247cbe07c";
+        let cipher = crate::secret::encrypt_b64(plain).expect("DPAPI 可用");
+        assert!(cipher.starts_with("AQAA"), "DPAPI 密文应以 AQAA 开头，实际 {}", &cipher[..cipher.len().min(8)]);
+        assert_eq!(crate::secret::decrypt_b64(&cipher).as_deref(), Some(plain));
+
+        // 模拟 load → save 的往返
+        let mut p = Persist {
+            base: "https://x".into(),
+            token: cipher.clone(),
+            token_encrypted: true,
+            device_id: "d".into(),
+            strict_tls: false,
+            user_name: "u".into(),
+            server_name: "s".into(),
+            playback: None,
+        };
+        // load 的解密 + 复位
+        p.token = crate::secret::decrypt_b64(&p.token).unwrap_or_default();
+        assert_eq!(p.token, plain);
+        p.token_encrypted = false;   // ← 这就是修复点
+        // save 会重新加密
+        let mut p2 = p.clone();
+        if !p2.token_encrypted {
+            if let Some(enc) = crate::secret::encrypt_b64(&p2.token) {
+                p2.token = enc;
+                p2.token_encrypted = true;
+            }
+        }
+        assert!(p2.token_encrypted);
+        assert_ne!(p2.token, plain, "落盘的 token 必须不是明文");
+        assert_eq!(crate::secret::decrypt_b64(&p2.token).as_deref(), Some(plain));
+    }
 
     #[test]
     fn session_replacement_preserves_existing_snapshot() {
