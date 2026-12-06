@@ -11,6 +11,7 @@ store.json
 *.tmp
 # Local captures and generated assets
 /.shots/
+/dist/
 /ui/refs/
 /ui/prototype/png/
 **/node_modules/
