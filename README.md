@@ -28,7 +28,7 @@ FnTune/
 │  ├─ app.js              # store + VIEWS[route]() + render()，从 ui/prototype 迁移
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
-│  └─ *.test.mjs          # 纯函数自检（node --test，48 用例）
+│  └─ *.test.mjs          # 自检（node --test，51 用例；scroll/csp 需 Chromium）
 └─ src-tauri/
    ├─ Cargo.toml  tauri.conf.json  build.rs
    ├─ capabilities/default.json
@@ -86,7 +86,7 @@ NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端纯函数（48 用例）
+node --test client/*.test.mjs       # 前端（51 用例）
 cd src-tauri && cargo test          # Rust（29 用例）
 ```
 

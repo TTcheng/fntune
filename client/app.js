@@ -482,8 +482,10 @@ function trackCover(s, size, radius, mark) {
   const cls = size ? 'cover' : 'cover fluid';
   const fallback = coverSVG(obj.al || obj.t || obj.name || obj.id || 'x', palOf(obj), mark);
   // 尺寸由 .cover img 的 CSS 统一控制（absolute + object-fit），此处不再内联
+  // 不用内联 onerror：CSP 未开 script-src 'unsafe-inline'，内联事件属性会被拦掉（兜底失效）。
+  // 统一由全局的捕获阶段 error 委托处理（见 client/net.js 文件末尾）。
   const img = url
-    ? `<img src="${url}" alt="" loading="lazy" onerror="this.replaceWith((window.__mkFallback||function(){})(this))">`
+    ? `<img src="${url}" alt="" loading="lazy">`
     : fallback;
   return `<div class="${cls}" style="${style}">${img}</div>`;
 }
@@ -499,8 +501,10 @@ function albumCover(a, size, radius, mark) {
   const cls = size ? 'cover' : 'cover fluid';
   const fallback = coverSVG(obj.t || obj.name || obj.id || 'x', obj.pal || PALS[0], mark);
   // 尺寸由 .cover img 的 CSS 统一控制（absolute + object-fit），此处不再内联
+  // 不用内联 onerror：CSP 未开 script-src 'unsafe-inline'，内联事件属性会被拦掉（兜底失效）。
+  // 统一由全局的捕获阶段 error 委托处理（见 client/net.js 文件末尾）。
   const img = url
-    ? `<img src="${url}" alt="" loading="lazy" onerror="this.replaceWith((window.__mkFallback||function(){})(this))">`
+    ? `<img src="${url}" alt="" loading="lazy">`
     : fallback;
   return `<div class="${cls}" style="${style}">${img}</div>`;
 }

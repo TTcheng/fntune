@@ -1,12 +1,12 @@
 # FnTune 架构审核报告
 
 > 2026-12-06 的一次性架构走查，2026-12-07 复核。
-> **P0 与 P1 全部已修**（`3b815d8`）；仍有 **10 项 P2 开放**。
+> **P0 与 P1 全部已修**（`3b815d8`）；P2 剩 **8 项开放**。
 > 看现状直接跳 [§5 剩余整改项](#5-剩余整改项)，原始诊断留在 [§3](#3-关键问题清单诊断快照)。
 
 ## 0. 一句话结论
 
-原报告提出的 P0/P1 全部已修。仍需处理的是：`setup()` 覆盖导致布局自检从未运行、CSP 对内联 `onerror` 的影响未实测、队列落盘截断、`probe.log` 无轮转。
+原报告提出的 P0/P1 全部已修。`setup()` 覆盖与封面兜底被 CSP 拦掉这两项也已修（2026-12-07）。仍需处理的是：队列落盘截断、`probe.log` 无轮转，以及 §5 的健壮性项。
 
 **新增问题不写进本报告**，记到 [FEATURES.md](FEATURES.md) 第九节（假实现审计）。
 
@@ -126,7 +126,7 @@ fnOS   https://<host>:5667/music/api/v1     （认证仅认 Cookie: music-token�
 
 ### 3.3 P2（仍开放）
 
-10 项仍开放，逐项证据与修法见 [§5 剩余整改项](#5-剩余整改项)。
+8 项仍开放（P2-2 / P2-3 已于 2026-12-07 修复），逐项证据与修法见 [§5 剩余整改项](#5-剩余整改项)。
 
 > 原 P2-4（TLS 诊断按首个冒号拆地址、IPv6 缺方括号）已修 —— `tls.rs` 现走 `parse_base` + `Url::parse`，并有 `[::1]` / `[fd00::1]` 两个回归用例。
 
@@ -184,12 +184,18 @@ settings.json  { set, theme, accent }
 
 ### 优先 — 正确性
 
-| 项 | 内容 | 主要文件 | 完成判据 |
-|---|---|---|---|
-| 1.1 | **合并两个 `.setup()`** —— Tauri 2 的 `Builder::setup` 是覆盖语义，第二个覆盖第一个，布局自检从未执行 | `src-tauri/src/main.rs` | 启动后 `probe.log` 出现 `LAYOUT covers=…` |
-| 1.2 | **CSP 给 `script-src 'unsafe-inline'`**，或改掉内联 `onerror` 属性 | `src-tauri/tauri.conf.json`、`client/{net,app}.js` | 封面 404 时兜底 SVG 正常显示 |
-| 1.3 | 队列落盘不再截断 200 首 | `client/net.js` | 「播放全部」入队数千首后重启，队列完整 |
-| 1.4 | `probe.log` 加轮转；日志不写曲目标题与用户名 | `src-tauri/src/api.rs`、`client/net.js` | 日志体积有上限 |
+| 项 | 内容 | 主要文件 | 完成判据 | 状态 |
+|---|---|---|---|---|
+| 1.1 | **合并两个 `.setup()`** —— Tauri 2 的 `Builder::setup` 是覆盖语义，第二个覆盖第一个，布局自检从未执行 | `src-tauri/src/main.rs` | 启动后 `probe.log` 出现 `LAYOUT covers=…` | ✅ 已修 |
+| 1.2 | 封面兜底被 CSP 拦掉 —— 内联 `onerror` 在 `default-src 'self'` 下不执行 | `client/net.js`、`client/app.js` | 封面 404 时兜底 SVG 正常显示 | ✅ 已修 |
+| 1.3 | 队列落盘不再截断 200 首 | `client/net.js` | 「播放全部」入队数千首后重启，队列完整 | ⬜ |
+| 1.4 | `probe.log` 加轮转；日志不写曲目标题与用户名 | `src-tauri/src/api.rs`、`client/net.js` | 日志体积有上限 | ⬜ |
+
+> **1.2 为什么不动 CSP**：原方案是给 CSP 加 `script-src 'unsafe-inline'`。
+> 实测（Chromium）当前 CSP 下内联 `onerror` 确实被拦（`Refused to execute inline event handler`），
+> 封面兜底从不执行；放宽 CSP 能修好，但会同时放开全部内联脚本。
+> 改为**捕获阶段的委托 error 监听**（`error` 事件不冒泡但会经过捕获阶段），
+> 同样能兜底且 CSP 不变 —— 严格 CSP 下更强。回归用例见 `client/csp.test.mjs`。
 
 ### 次优先 — 健壮性
 
@@ -228,8 +234,8 @@ settings.json  { set, theme, accent }
 6. 歌单加歌 → 重开歌单：新曲目立即可见。
 7. 播完一首：只前进一首。
 8. 正常关闭窗口后重启，确认位置误差 ≤1 秒且没有残留转码任务。单独验证超时放行和未完成项记录。
-9. 封面 404 时兜底 SVG 正常显示（验证 CSP 对内联 `onerror` 的影响）。
-10. 启动后 `probe.log` 出现 `LAYOUT covers=…`（验证 `setup` 已合并）。
+9. 封面 404 时兜底 SVG 正常显示（✅ 已有 Chromium 回归用例：`client/csp.test.mjs`）。
+10. 启动后 `probe.log` 出现 `LAYOUT covers=…`（验证 `setup` 已合并；需 Windows 实机）。
 
 ---
 
@@ -239,10 +245,10 @@ settings.json  { set, theme, accent }
 
 1. **Rust 构建与测试**：复核环境有 Cargo 和 Rustc，离线依赖解析缺少 `md5`。Windows 实机验证按第 6 章准备。
 2. **Tauri 2 同步命令是否确在主线程执行**（P0-1）：依据官方文档「不带 `async` 的命令在主线程执行」，需以「断网时窗口是否冻结」实测确认。
-3. ~~**两次 `.setup()` 是否后者覆盖前者**（P2-2）~~ —— **已确认会覆盖**。Tauri 2.13 的 `Builder::setup` 实现是 `self.setup = Box::new(setup)`（`tauri-2.13.0/src/app.rs:1928`），只保留最后一个。`main.rs` 的布局自检 `setup` 因此从未执行。
+3. ~~**两次 `.setup()` 是否后者覆盖前者**（P2-2）~~ —— **已确认会覆盖并已修**。Tauri 2.13 的 `Builder::setup` 实现是 `self.setup = Box::new(setup)`（`tauri-2.13.0/src/app.rs:1928`），只保留最后一个；`main.rs` 原先的布局自检 `setup` 因此从未执行，现已合并为单个 `setup`。
 4. **reqwest 阻塞客户端在 async 上下文析构是否 panic**（P1-8）：需实测 `oauth_start` / `oauth_exchange` 在无会话分支的表现。
 5. **媒体响应边界**（P0-3）：锁定的 Tauri API 接收完整字节体。Windows 上的 Range 分窗与播放兼容性待确认。
-6. **CSP 是否拦截内联 `onerror`**（P2-3）：需在真实构建里制造坏封面，验证兜底是否生效。
+6. ~~**CSP 是否拦截内联 `onerror`**（P2-3）~~ —— **已实测确认会被拦**（Chromium），并已改用捕获阶段的委托 error 监听绕开。
 7. ~~**扫描端点**（P1-1）~~ —— 桌面任务管理已移除，不再适用。
 8. **`/search/suggest` 是否存在**（`net.js:211`）：未验证端点，失败时被 `.catch(() => null)` 静默吞掉。
 
@@ -256,4 +262,4 @@ settings.json  { set, theme, accent }
 
 ## 附：一句话结论
 
-原报告提出的 P0/P1 全部已修。仍需处理的是：`setup()` 覆盖导致布局自检从未运行、CSP 对内联 `onerror` 的影响未实测、队列落盘截断、`probe.log` 无轮转。详见第 0 节与第 5 章。
+原报告提出的 P0/P1 全部已修。`setup()` 覆盖与封面兜底被 CSP 拦掉这两项也已修（2026-12-07）。仍需处理的是：队列落盘截断、`probe.log` 无轮转，以及 §5 的健壮性项。详见第 0 节与第 5 章。

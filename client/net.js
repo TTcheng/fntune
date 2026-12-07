@@ -180,8 +180,10 @@ const FN = (() => {
     if (radius) style += `border-radius:${radius}px;`;
     const fallback = coverSVG(obj ? (obj.al || obj.t || obj.name || obj.id) : 'x', (obj && obj.pal) || PALS[0], mark);
     // 尺寸由 .cover img 的 CSS 统一控制（absolute + object-fit），此处不再内联
+    // 不用内联 onerror：CSP 未开 script-src 'unsafe-inline'，内联事件属性会被拦掉（兜底失效）。
+    // 统一由全局的捕获阶段 error 委托处理（见文件末尾）。
     const img = url
-      ? `<img src="${url}" alt="" loading="lazy" onerror="this.replaceWith((window.__mkFallback||function(){})(this))">`
+      ? `<img src="${url}" alt="" loading="lazy">`
       : fallback;
     return `<div class="cover" style="${style}">${img}</div>`;
   }
@@ -1032,4 +1034,17 @@ const FN = (() => {
   getState: () => ({ now: store.now, pos: store.pos, playing: store.playing, queue: store.queue.length, vol: store.vol, mode: store.mode })
   };
 })();
-window.__mkFallback = function (img) { const box = img.parentElement; if (box) box.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><rect width="100" height="100" fill="var(--panel-2)"/></svg>'; };
+/* 封面加载失败时的兜底：把坏图换成生成式底板。
+   用捕获阶段的委托监听，而不是 <img onerror="…"> 内联属性 ——
+   应用 CSP 是 `default-src 'self'`（没有 script-src），内联事件属性会被浏览器拦掉，
+   兜底根本不执行。error 事件不冒泡，但会经过捕获阶段，所以能在 document 上委托。 */
+window.__mkFallback = function (img) {
+  const box = img && img.parentElement;
+  if (box) box.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice"><rect width="100" height="100" fill="var(--panel-2)"/></svg>';
+};
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('error', function (e) {
+    const t = e.target;
+    if (t && t.tagName === 'IMG' && window.__mkFallback) window.__mkFallback(t);
+  }, true);
+}

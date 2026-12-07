@@ -138,19 +138,6 @@ fn main() {
 
     let builder = media::register(tauri::Builder::default());
     let builder = builder
-        // 布局自检：真实封面必须贴合容器，不能被原图尺寸撑开
-        .setup(|app| {
-            use tauri::Manager;
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(6));
-                let script = "try{var els=[].slice.call(document.querySelectorAll('#content .cover img'));var bad=els.filter(function(i){var r=i.getBoundingClientRect();return r.width>420||r.height>420;});var f=els[0]?els[0].getBoundingClientRect():null;var c=document.querySelector('#content');FN.reportErr('LAYOUT covers='+els.length+' oversized='+bad.length+' first='+(f?Math.round(f.width)+'x'+Math.round(f.height):'none')+' scrollH='+(c?c.scrollHeight:0)+' clientH='+(c?Math.round(c.getBoundingClientRect().height):0));}catch(e){}";
-                if let Some(w) = handle.get_webview_window("main") {
-                    let _ = w.eval(script);
-                }
-            });
-            Ok(())
-        })
         // 关窗握手：拦下关闭请求，让前端先落盘播放状态并清理转码任务，再由 app_exit 退出。
         // 前端没在 CLOSE_TIMEOUT 内确认就放行，并把未完成记进日志。
         .on_window_event(|window, event| {
@@ -202,7 +189,18 @@ fn main() {
             );
         });
     builder
+        // 只用这一个 setup：Tauri 2 的 `Builder::setup` 是覆盖语义（`self.setup = Box::new(setup)`），
+        // 链式调用两次只有最后一个生效。下面的布局自检与 E2E 钩子必须放在同一处。
         .setup(|app| {
+            let handle = app.handle().clone();
+            // 布局自检：真实封面必须贴合容器，不能被原图尺寸撑开
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(6));
+                let script = "try{var els=[].slice.call(document.querySelectorAll('#content .cover img'));var bad=els.filter(function(i){var r=i.getBoundingClientRect();return r.width>420||r.height>420;});var f=els[0]?els[0].getBoundingClientRect():null;var c=document.querySelector('#content');FN.reportErr('LAYOUT covers='+els.length+' oversized='+bad.length+' first='+(f?Math.round(f.width)+'x'+Math.round(f.height):'none')+' scrollH='+(c?c.scrollHeight:0)+' clientH='+(c?Math.round(c.getBoundingClientRect().height):0));}catch(e){}";
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.eval(script);
+                }
+            });
             #[cfg(debug_assertions)]
             {
                 e2e_auto_login(app.handle().clone());
