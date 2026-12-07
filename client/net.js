@@ -337,6 +337,51 @@ const FN = (() => {
     }
   }
 
+  /* ============ 文件夹浏览（folder-view） ============
+   * 服务端：GET /folder-view/list?parentPath=<绝对路径>&sort=title,asc
+   *   → { folder: { name, path, itemCount, folders:[{name,path,itemCount}], tracks:[曲目对象] } }
+   * 实测：parentPath 必须是服务端认可的绝对路径，传 / 或空串会 100005 / 100002。
+   * 根路径从 /shared-library/list 取（member 账号也能读；/app-center/authed-dir/list 是 admin only）。
+   */
+  async function libraryRoots() {
+    if (!hasTauri) return [];
+    try {
+      const d = await GET('/shared-library/list');
+      return ((d && d.list) || []).filter(x => x && x.path);
+    } catch (e) {
+      reportErr('SHARED_LIB_ERR ' + (e && e.message || e));
+      return [];
+    }
+  }
+
+  async function folderView(parentPath) {
+    if (!hasTauri) return null;
+    try {
+      const d = await GET('/folder-view/list', { parentPath: parentPath || '', sort: 'title,asc' });
+      const f = (d && d.folder) || null;
+      if (!f) return null;
+      // 曲目转成全局表形状（服务端 folder-view 的曲目结构与 /track/list 一致）
+      return Object.assign({}, f, { tracks: (f.tracks || []).map(mapTrack) });
+    } catch (e) {
+      reportErr('FOLDER_VIEW_ERR ' + (e && e.message || e));
+      return null;
+    }
+  }
+
+  /* 清空最近播放：服务端只提供按 guid 删除（POST /play-history/delete {trackGUIDs:[...]}），
+     没有「清空全部」端点 —— 所以要逐首删除当前列表里的全部曲目。 */
+  async function clearPlayHistory(guids) {
+    const list = (guids || []).filter(Boolean);
+    if (!list.length) return true;
+    try {
+      await POST('/play-history/delete', { trackGUIDs: list });
+      return true;
+    } catch (e) {
+      toast('清空播放记录失败：' + e.message);
+      return false;
+    }
+  }
+
   /* ============ 详情数据（按需拉取，带缓存） ============ */
   const detailCache = new Map();
   /* 写操作后调用：guid 省略则清掉该 kind 的全部缓存 */
@@ -611,7 +656,6 @@ const FN = (() => {
     }
     refill(GENRES, genres.map(mapGenre));
     refill(PLAYLISTS, pls.map(mapPlaylist));
-    refill(FOLDERS, []);
     // 歌单预览（取前 4 首做四宫格封面）；失败不阻塞其他数据。n 保持服务端的 trackCount
     if (pls.length) {
       try {
@@ -631,6 +675,9 @@ const FN = (() => {
     }).filter(Boolean);
     refill(LYRICS, []);
     rebuildDerived(favIds, recent);
+    // store.playlists 是视图层读的歌单列表；必须与服务端同步，否则歌单页恒为空。
+    // 放在 rebuildDerived 之后：那里的 filter 只该清理本地 mock 歌单，不该动服务端数据。
+    store.playlists = PLAYLISTS.map(p => ({ ...p, songs: p.songs || [] }));
     return SONGS.length;
   }
 
@@ -807,12 +854,15 @@ const FN = (() => {
   function tickReal() { return audio && !audio.paused ? Math.round(audio.currentTime) : null; }
 
   /* ============ 收藏（乐观更新 + 失败回滚） ============ */
+  /* 服务端收藏是「曲目级」的：官方客户端也只有 favorite-track/*，没有「收藏整张专辑」端点。
+     官方收藏页的专辑列表是从收藏曲目按 album.guid 聚合出来的，本实现照此语义：
+     store.favs 存曲目 guid，专辑收藏 = 该专辑下存在被收藏的曲目。 */
   async function favToggle(id) {
     const on = store.favs.has(id);
     on ? store.favs.delete(id) : store.favs.add(id);
     try {
-      if (on) await POST('/favorite-track/delete', { trackGuid: id });
-      else await POST('/favorite-track/create', { trackGuid: id });
+      if (on) await POST('/favorite-track/delete', { trackGUID: id });
+      else await POST('/favorite-track/create', { trackGUID: id });
       return true;
     } catch (e) {
       on ? store.favs.add(id) : store.favs.delete(id);
@@ -820,6 +870,37 @@ const FN = (() => {
       return false;
     }
   }
+
+  /* 批量收藏 / 取消收藏：服务端无批量端点，只能逐首调 favorite-track/create|delete。
+     乐观更新，失败的曲目单独回滚。并发上限 6 —— 全并发会把 NAS 压垮，全串行几百首太慢。 */
+  const FAV_CONCURRENCY = 6;
+  async function favToggleMany(ids, on) {
+    const list = (ids || []).filter(Boolean);
+    if (!list.length) return false;
+    list.forEach(id => on ? store.favs.add(id) : store.favs.delete(id));
+    const failed = [];
+    const path = on ? '/favorite-track/create' : '/favorite-track/delete';
+    let next = 0;
+    const worker = async () => {
+      while (next < list.length) {
+        const id = list[next++];
+        try {
+          await POST(path, { trackGUID: id });
+        } catch (e) {
+          failed.push(id);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(FAV_CONCURRENCY, list.length) }, worker));
+    if (failed.length) {
+      // 只回滚失败的那些，已成功的保持收藏
+      failed.forEach(id => on ? store.favs.delete(id) : store.favs.add(id));
+      toast(`${failed.length} 首${on ? '收藏' : '取消收藏'}失败`);
+      return false;
+    }
+    return true;
+  }
+  const favToggleManyOff = ids => favToggleMany(ids, false);
 
   /* ============ 启动 ============ */
   async function loadLibrary({ preservePlayback = false } = {}) {
@@ -940,12 +1021,12 @@ const FN = (() => {
     hasTauri, parseAddress, connectionType, classifyResolvedIps, setServer, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum,
     api, GET, POST, probe, login, restoreSession, logout, loadLibrary,
     mediaUrl, coverUrl, coverHTML, playReal, pauseReal, seekReal, volumeReal, tickReal,
-    favToggle, boot, playable, fillLogin, restorePlayback, reportErr, playbackState, savePlayback, loadPlayback, scheduleSave,
+    favToggle, favToggleMany, favToggleManyOff, boot, playable, fillLogin, restorePlayback, reportErr, playbackState, savePlayback, loadPlayback, scheduleSave,
     loadSettings, saveSettings, invalidate, addSongs,
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
   oauthStart, oauthExchange, testTranscodePlay, playlistPreviews,
   updateMediaSession, bindMediaSessionActions,
-  authedDirs, authedDirSubs,
+  authedDirs, authedDirSubs, libraryRoots, folderView, clearPlayHistory,
   playlistCreate, playlistEdit, playlistDelete, playlistAddTracks, playlistRemoveTracks,
   selftestBatch2,
   getState: () => ({ now: store.now, pos: store.pos, playing: store.playing, queue: store.queue.length, vol: store.vol, mode: store.mode })

@@ -214,8 +214,7 @@ const GENRES = [
 // GENRE_MAP：风格名 → 歌手名列表。
 // GENRES 在真实数据下会被替换为对象数组 {id,t,n,pal}，这里要兼容两种形态。
 const GENRE_MAP = Object.fromEntries(GENRES.map(g => Array.isArray(g) ? [g[0], g[3] || []] : [g.t, []]));
-const FOLDERS = [['林深见鹿', 42, PALS[0]], ['落日飞行', 31, PALS[4]], ['白昼梦游', 27, PALS[3]], ['北纬三十度', 24, PALS[7]], ['青柠计划', 22, PALS[12]],
-  ['苏晚', 29, PALS[6]], ['沈屿', 26, PALS[11]], ['潮汐电台', 19, PALS[1]], ['现场录音', 64, PALS[5]], ['整轨 CUE', 18, PALS[9]]];
+// 注：文件夹目录已改为服务端 folder-view（见 client/net.js 的 folderView），不再有 mock 目录。
 const USERS = [['demo', 'NAS 管理员', '独立账号'], ['mom', '家庭成员', 'NAS 账号'], ['guest', '访客', 'NAS 账号']];
 const LYRICS_EN = [
   'The tide recedes, the sand keeps yesterday',

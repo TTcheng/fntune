@@ -32,7 +32,7 @@ function harness(invoke, opts = {}) {
     on(event, fn) { this[event] = fn; }
     destroy() { this.destroyed = true; }
   }
-  const store = { login: {}, playlists: [], vol: 50 };
+  const store = { login: {}, playlists: [], vol: 50, favs: new Set() };
   const SONGS = opts.songs || [];
   const next = opts.next || (() => { store.now = (SONGS[0] || {}).id; });
   const fn = bind({ __TAURI__: { core: { invoke } }, Hls, addEventListener() {} }, store, Audio, () => 0, () => {}, () => {}, next, SONGS);
@@ -172,6 +172,30 @@ test('volume and mute update audio, and saved zero volume survives restore witho
   await fn.loadLibrary();
   assert.equal(store.vol, 0);
   assert.equal(audio.element.volume, 0);
+});
+
+/* ============ 歌单同步：hydrate 必须把服务端歌单灌进 store.playlists ============ */
+
+test('hydrate syncs server playlists into store.playlists so the playlist page is not empty', async () => {
+  const serverPlaylists = [{ guid: 'pl1', name: '我的歌单', trackCount: 2 }];
+  const serverTracks = [
+    { guid: 't1', title: 'A', duration: 1000, artists: [{ name: 'X' }], album: { guid: 'al1', name: 'X' } },
+    { guid: 't2', title: 'B', duration: 1000, artists: [{ name: 'X' }], album: { guid: 'al1', name: 'X' } }
+  ];
+  const { fn, store } = harness(async (cmd, args) => {
+    if (cmd !== 'api') return ok({});
+    const p = args.path;
+    if (p === '/playlist/list') return ok({ list: serverPlaylists, total: 1 });
+    if (p === '/track/list') return ok({ list: serverTracks, total: 2 });
+    if (p === '/track/playlist-detail/list') return ok({ list: serverTracks, total: 2 });
+    if (p === '/album/list') return ok({ list: [{ guid: 'al1', name: 'X', artists: [{ name: 'X' }], trackCount: 2 }], total: 1 });
+    return ok({ list: [], total: 0 });
+  });
+  await fn.loadLibrary();
+  assert.equal(store.playlists.length, 1, '歌单页读 store.playlists，hydrate 后不能为空');
+  assert.equal(store.playlists[0].id, 'pl1');
+  assert.equal(store.playlists[0].t, '我的歌单');
+  assert.equal(store.playlists[0].songs.length, 2, '预览拿到的曲目 id 要同步进来');
 });
 
 /* ============ P1-7：play() 失败分类 ============ */
@@ -357,4 +381,152 @@ test('songById uses the index and misses return undefined', () => {
   assert.equal(fn.SONGS.length, 1);
   assert.equal(fn.songById('s0'), undefined, 'reindex 后旧 id 必须消失');
   assert.equal(fn.songById('only').t, 'replaced');
+});
+
+/* ============ 收藏 / 播放历史写操作：参数名与端点形状 ============ */
+/* 实测（对 fnOS trim.music v1.1.19 抓包核对）：
+ *   POST /favorite-track/create  body { trackGUID: "<单个 guid>" }   ← 单数
+ *   POST /favorite-track/delete  body { trackGUID: "<单个 guid>" }   ← 单数
+ *   POST /play-history/delete    body { trackGUIDs: ["<guid>", ...] } ← 复数数组
+ * 参数名写成 trackGuid（小写 uid）服务端会静默失败 → 收藏功能形同虚设。 */
+
+test('favorite-track uses the singular trackGUID the server expects', async () => {
+  const sent = [];
+  const { fn, store } = harness(async (cmd, args) => {
+    if (cmd === 'api') { sent.push(args); return ok({}); }
+    return ok({});
+  });
+  await fn.favToggle('g1');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, '/favorite-track/create');
+  assert.deepEqual(sent[0].body, { trackGUID: 'g1' }, '必须用 trackGUID，不能是 trackGuid');
+  assert.ok(!('trackGuid' in sent[0].body), '小写 trackGuid 服务端不认');
+  assert.ok(store.favs.has('g1'));
+});
+
+test('unfavoriting sends trackGUID to favorite-track/delete', async () => {
+  const sent = [];
+  const { fn, store } = harness(async (cmd, args) => {
+    if (cmd === 'api') { sent.push(args); return ok({}); }
+    return ok({});
+  });
+  store.favs.add('g1');
+  await fn.favToggle('g1');
+  assert.equal(sent[0].path, '/favorite-track/delete');
+  assert.deepEqual(sent[0].body, { trackGUID: 'g1' });
+  assert.ok(!store.favs.has('g1'));
+});
+
+test('a failed favorite rolls the optimistic update back', async () => {
+  const { fn, store } = harness(async (cmd) => {
+    if (cmd === 'api') return { code: 100001, msg: 'unknown error' };
+    return ok({});
+  });
+  const okDone = await fn.favToggle('g1');
+  assert.equal(okDone, false);
+  assert.ok(!store.favs.has('g1'), '失败后必须回滚');
+});
+
+test('batch favorite calls create once per track and keeps the successes', async () => {
+  const sent = [];
+  const { fn, store } = harness(async (cmd, args) => {
+    if (cmd === 'api') { sent.push(args); return ok({}); }
+    return ok({});
+  });
+  const done = await fn.favToggleMany(['g1', 'g2', 'g3'], true);
+  assert.equal(done, true);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent.map(s => s.path), ['/favorite-track/create', '/favorite-track/create', '/favorite-track/create']);
+  assert.deepEqual(sent[0].body, { trackGUID: 'g1' });
+  assert.ok(store.favs.has('g1') && store.favs.has('g2') && store.favs.has('g3'));
+});
+
+test('batch favorite rolls back only the tracks that failed', async () => {
+  const sent = [];
+  const { fn, store } = harness(async (cmd, args) => {
+    if (cmd === 'api') {
+      sent.push(args);
+      // 第二首失败
+      if (args.body && args.body.trackGUID === 'g2') return { code: 100001, msg: 'boom' };
+      return ok({});
+    }
+    return ok({});
+  });
+  const done = await fn.favToggleMany(['g1', 'g2', 'g3'], true);
+  assert.equal(done, false);
+  assert.ok(store.favs.has('g1'), '成功的保持收藏');
+  assert.ok(!store.favs.has('g2'), '失败的回滚');
+  assert.ok(store.favs.has('g3'), '成功的保持收藏');
+});
+
+test('batch unfavorite sends delete with the singular trackGUID', async () => {
+  const sent = [];
+  const { fn, store } = harness(async (cmd, args) => {
+    if (cmd === 'api') { sent.push(args); return ok({}); }
+    return ok({});
+  });
+  store.favs.add('g1');
+  store.favs.add('g2');
+  await fn.favToggleMany(['g1', 'g2'], false);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].path, '/favorite-track/delete');
+  assert.deepEqual(sent[0].body, { trackGUID: 'g1' });
+  assert.ok(!store.favs.has('g1') && !store.favs.has('g2'));
+});
+
+test('clearing the play history posts every guid to play-history/delete', async () => {
+  const sent = [];
+  const { fn } = harness(async (cmd, args) => {
+    if (cmd === 'api') { sent.push(args); return ok({}); }
+    return ok({});
+  });
+  const done = await fn.clearPlayHistory(['h1', 'h2']);
+  assert.equal(done, true);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, '/play-history/delete');
+  assert.deepEqual(sent[0].body, { trackGUIDs: ['h1', 'h2'] }, '播放历史用复数数组 trackGUIDs');
+});
+
+/* ============ 文件夹页：真实 folder-view 端点 ============ */
+
+test('library roots come from shared-library/list', async () => {
+  const seen = [];
+  const { fn } = harness(async (cmd, args) => {
+    if (cmd === 'api') {
+      seen.push(args.path);
+      return ok({ list: [{ guid: 's1', name: 'music', path: '/vol2/1000/raid/media/music' }] });
+    }
+    return ok({});
+  });
+  const roots = await fn.libraryRoots();
+  assert.deepEqual(seen, ['/shared-library/list']);
+  assert.equal(roots.length, 1);
+  assert.equal(roots[0].path, '/vol2/1000/raid/media/music');
+});
+
+test('folder-view lists a directory and maps its tracks to the global song shape', async () => {
+  const seen = [];
+  const { fn } = harness(async (cmd, args) => {
+    if (cmd === 'api') {
+      seen.push(args);
+      return ok({
+        folder: {
+          name: 'netease',
+          path: '/vol2/1000/raid/media/music/netease',
+          itemCount: 390,
+          folders: [{ name: 'Adele', path: '/vol2/1000/raid/media/music/netease/Adele', itemCount: 2 }],
+          tracks: [{ guid: 't1', title: 'Hello', duration: 295507, artists: [{ name: 'Adele' }], album: { guid: 'al1', name: '19' } }]
+        }
+      });
+    }
+    return ok({});
+  });
+  const dir = await fn.folderView('/vol2/1000/raid/media/music/netease');
+  assert.equal(seen[0].path, '/folder-view/list');
+  assert.equal(seen[0].query.parentPath, '/vol2/1000/raid/media/music/netease');
+  assert.equal(dir.name, 'netease');
+  assert.equal(dir.folders.length, 1);
+  assert.equal(dir.tracks.length, 1);
+  assert.equal(dir.tracks[0].id, 't1', '曲目要转成全局表形状');
+  assert.equal(dir.tracks[0].t, 'Hello');
 });

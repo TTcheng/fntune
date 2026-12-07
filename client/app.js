@@ -18,7 +18,7 @@ const store = {
   lib: { chip: '全部', sort: 'default' },
   albums: { chip: '全部', sort: 'title', view: 'grid' },
   artists: { sort: 'songs' }, genre: null,
-  folder: '林深见鹿', folderRoot: '音乐', folders: FOLDERS.map(f => f.slice()),
+  // 文件夹页数据来自服务端 folder-view（store.libRoots / store.folderTree），不再有 mock 目录
   playlists: PLAYLISTS.map((p, i) => ({ ...p, songs: SONGS.slice(i * 3, i * 3 + 11).map(s => s.id) })),
   recent: SONGS.slice(0, 14).map((s, i) => ({ id: s.id, at: i < 5 ? '今天 ' + ['09:41', '09:12', '08:55', '08:30', '08:02'][i] : i < 9 ? '昨天' : '本周' })),
   recentChip: '全部',
@@ -34,6 +34,8 @@ const store = {
   details: {},   // `${kind}:${guid}` → 详情，避免「最后一次打开的详情」串数据
   searchResult: null, searchBusy: false,
   libDirs: null, libDirCur: '', libDirSubs: [],
+  // 文件夹页：服务端 folder-view 的真实目录树
+  libRoots: null, folderPath: '', folderTree: null,
   login: { addr: '', user: '', pass: '', mode: 'music' },
   users: USERS.map(u => ({ n: u[0], r: u[1], t: u[2], on: u[0] === 'demo' }))
 };
@@ -42,7 +44,7 @@ const store = {
 const NAV_MAIN = [['home', '首页', 'home'], ['library', '音乐库', 'library'], ['albums', '专辑', 'album'], ['artists', '歌手', 'artist'], ['genres', '风格', 'genre'], ['folders', '文件夹', 'folder'], ['favorites', '收藏', 'heart'], ['playlists', '歌单', 'playlist'], ['recent', '最近', 'clock']];
 const NAV_SYS = [['search', '搜索', 'search'], ['settings', '设置', 'settings']];
 const NAV_SRV = [['musicset', '音乐库管理', 'server'], ['users', '用户管理', 'users'], ['srvset', '服务器设置', 'server']];
-const navCount = id => ({ library: SONGS.length.toLocaleString(), albums: ALBUMS.length, artists: ARTISTS.length, genres: GENRES.length, folders: store.folders.length + 3, favorites: store.favs.size, playlists: store.playlists.length, recent: store.recent.length }[id]);
+const navCount = id => ({ library: SONGS.length.toLocaleString(), albums: ALBUMS.length, artists: ARTISTS.length, genres: GENRES.length, folders: (store.libRoots || []).length, favorites: store.favs.size, playlists: store.playlists.length, recent: store.recent.length }[id]);
 
 function titlebarHTML() {
   const type = store.serverConnectionType;
@@ -306,7 +308,7 @@ VIEWS.home = () => `
 
 VIEWS.library = () => `
 <div class="page split">
-  <div class="page-head"><div><h1>音乐库</h1><p>${allSongs().length} 首歌曲 · ${ALBUMS.length} 张专辑 · ${ARTISTS.length} 位歌手 · ${store.folders.length + 3} 个文件夹</p></div>
+  <div class="page-head"><div><h1>音乐库</h1><p>${allSongs().length} 首歌曲 · ${ALBUMS.length} 张专辑 · ${ARTISTS.length} 位歌手</p></div>
     ${headActions(btn('排序：' + ({ default: '默认', title: '歌曲名', artist: '歌手', dur: '时长' })[store.lib.sort], 'sort', 'sm', 'libsort'), btn(store.ms ? '退出批量' : '批量操作', 'check', 'sm', 'ms'), btn('添加文件夹', 'plus', 'primary', 'addfolder'))}</div>
   <div class="chips" style="margin-bottom:14px">
     ${[['全部', allSongs().length], ['无损', allSongs().filter(s => ['FLAC', 'WAV', 'DSD'].includes(s.fmt)).length], ['Hi-Res', allSongs().filter(s => /24bit|DSD/.test(s.q)).length], ['整轨 CUE', allSongs().filter(s => s.cue).length], ['DSD', allSongs().filter(s => s.fmt === 'DSD').length]].map(([t, n]) => chip(t, n, store.lib.chip === t, 'libchip', t)).join('')}
@@ -337,13 +339,16 @@ VIEWS.album = () => {
   const a = (d && d.album) || ALBUMS.find(x => x.id === store.params.id) || ALBUMS[0];
   // 真实数据下详情到达前不显示 mock 曲目
   const tracks = (d && d.tracks) || [];
-  const fav = store.favs.has(a.id);
+  // 服务端收藏是曲目级的（官方客户端的专辑页也没有「收藏专辑」按钮），这里的红心表示
+  // 「整张专辑都已收藏」；点击 = 收藏/取消收藏这张专辑下的全部曲目。
+  const favCount = tracks.filter(t => store.favs.has(t.id)).length;
+  const fav = tracks.length > 0 && favCount === tracks.length;
   return `
 <div class="page split">
   <div class="dt-head">${albumCover(a, 196, 16)}
     <div class="dt-meta"><div class="eyebrow">专辑</div><h1>${esc(a.t)}</h1>
       <div class="chips"><span class="tag" data-act="open-artist" data-arg="${esc(a.a)}">${esc(a.a)}</span>${a.y ? `<span class="tag num">${a.y}</span>` : ''}<span class="tag num">${tracks.length} 首</span>${a.fmt ? `<span class="tag">${a.fmt}</span>` : ''}${a.q ? `<span class="tag accent num">${a.q}</span>` : ''}</div>
-      <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'al:' + a.id)}${btn('加入播放列表', 'queue', '', 'queueadd', 'al:' + a.id)}${btn('添加到歌单', 'playlist', '', 'addpl', 'al:' + a.id)}<span class="ib heart${fav ? ' on' : ''}" data-act="fav" data-arg="${a.id}" title="收藏专辑">${ic('heart', 18)}</span><span class="ib" data-act="more" data-arg="${a.id}" title="更多">${ic('more', 18)}</span></div>
+      <div class="dt-btns">${btn('播放全部', 'play', 'primary', 'playall', 'al:' + a.id)}${btn('加入播放列表', 'queue', '', 'queueadd', 'al:' + a.id)}${btn('添加到歌单', 'playlist', '', 'addpl', 'al:' + a.id)}<span class="ib heart${fav ? ' on' : ''}" data-act="favalbum" data-arg="${a.id}" title="${fav ? '取消收藏整张专辑' : '收藏整张专辑'}">${ic('heart', 18)}</span><span class="ib" data-act="more" data-arg="${a.id}" title="更多">${ic('more', 18)}</span></div>
     </div></div>
   ${tracks.some(t => t.cue) ? `<div class="note">${ic('cd', 16)}该专辑含整轨 CUE 文件，已自动识别并拆分为 ${tracks.length} 个分轨。<span class="btn sm ghost" style="margin-left:auto;height:26px" data-act="toast" data-arg="已打开 CUE 拆分预览">查看</span></div>` : ''}
   <div class="pbody">${vtable(tracks, { cover: false, markNow: true }, 'album')}</div>
@@ -423,25 +428,29 @@ VIEWS.genre = () => {
 };
 
 VIEWS.folders = () => {
-  const names = store.folders.map(f => f[0]);
-  const cur = names.includes(store.folder) ? store.folder : names[0];
-  const rows = allSongs().filter(s => s.a === cur);
+  // 文件夹页用服务端 folder-view 的真实目录树（GET /folder-view/list?parentPath=…）。
+  // store.folderTree = { path, name, folders:[{name,path,itemCount}], tracks:[曲目] }
+  const tree = store.folderTree;
+  const path = store.folderPath || '';
+  const folders = (tree && tree.folders) || [];
+  const rows = (tree && tree.tracks) || [];
+  const roots = store.libRoots || [];
+  const crumbs = path ? path.split('/').filter(Boolean) : [];
   return `
 <div class="page split" style="flex-direction:row;gap:24px">
   <div style="width:236px;flex:none;display:flex;flex-direction:column;min-height:0">
-    <div class="page-head" style="margin-bottom:10px"><div><h1 style="font-size:20px;line-height:28px">文件夹</h1><p>${store.folders.length + 3} 个目录</p></div></div>
+    <div class="page-head" style="margin-bottom:10px"><div><h1 style="font-size:20px;line-height:28px">文件夹</h1><p>${roots.length ? roots.length + ' 个音乐库目录' : '未加载'}</p></div></div>
     <div class="pbody sub" style="flex:1;min-height:0">
     <div class="tree">
-      <div class="tr-node on">${ic('folder', 16)}<span>${store.folderRoot}</span><b class="num">${allSongs().length}</b></div>
-      ${store.folders.map(([n, c, p]) => `<div class="tr-node${cur === n ? ' on' : ''}" style="padding-left:26px" data-act="folder" data-arg="${esc(n)}">${ic('folder', 16)}<span>${n}</span><b class="num">${c}</b></div>`).join('')}
-      <div class="tr-node" style="padding-left:26px" data-act="folder" data-arg="__cue">${ic('cd', 16)}<span>整轨 CUE</span><b class="num">18</b></div>
+      ${roots.map(r => `<div class="tr-node${r.path === path ? ' on' : ''}" data-act="folderopen" data-arg="${esc(r.path)}" title="${esc(r.path)}">${ic('folder', 16)}<span>${esc(r.name || r.path.split('/').pop())}</span></div>`).join('')}
+      ${folders.map(f => `<div class="tr-node${f.path === path ? ' on' : ''}" style="padding-left:26px" data-act="folderopen" data-arg="${esc(f.path)}" title="${esc(f.path)}">${ic('folder', 16)}<span>${esc(f.name)}</span><b class="num">${f.itemCount ?? ''}</b></div>`).join('')}
     </div>
     </div>
   </div>
   <div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
-    <div class="page-head"><div><h1 style="font-size:20px;line-height:28px">${cur === '__cue' ? '整轨 CUE' : cur}</h1><p>/nas/music/${cur === '__cue' ? '整轨 CUE' : cur}</p></div>
-      ${headActions(btn('在文件管理器打开', 'file', 'sm', 'toast', '已打开 NAS 文件管理器'), btn('播放全部', 'play', 'primary', 'playall', 'folder:' + cur))}</div>
-    <div class="pbody" style="flex:1;min-height:0">${vtable(cur === '__cue' ? allSongs().filter(s => s.cue) : rows, { cover: true, size: true, markNow: true }, 'folders')}</div>
+    <div class="page-head"><div><h1 style="font-size:20px;line-height:28px">${esc((tree && tree.name) || (crumbs.length ? crumbs[crumbs.length - 1] : '文件夹'))}</h1><p>${esc(path || '根目录')}</p></div>
+      ${headActions(path ? btn('返回上级', 'left', 'sm', 'folderup') : '', btn('播放全部', 'play', 'primary', 'playall', 'foldercur'))}</div>
+    <div class="pbody" style="flex:1;min-height:0">${rows.length ? vtable(rows, { cover: true, size: true, markNow: true }, 'folders') : (path ? '<div class="empty">该目录下没有曲目</div>' : '<div class="empty">选择一个目录</div>')}</div>
   </div>
 </div>`;
 };
@@ -449,7 +458,10 @@ VIEWS.folders = () => {
 VIEWS.favorites = () => {
   const tab = store.params.tab || '歌曲';
   const songs = allSongs().filter(s => store.favs.has(s.id));
-  const albums = ALBUMS.filter(a => store.favs.has(a.id));
+  // 专辑收藏 = 该专辑下存在被收藏的曲目（服务端只有曲目级收藏，没有「收藏专辑」端点；
+  // 官方客户端的收藏页同样是从收藏曲目按 album.guid 聚合出来的）
+  const favAlbumIds = new Set(songs.map(s => s.alId).filter(Boolean));
+  const albums = ALBUMS.filter(a => favAlbumIds.has(a.id));
   return `
 <div class="page split">
   <div class="page-head"><div><h1>我的收藏</h1><p>${songs.length} 首歌曲 · ${albums.length} 张专辑</p></div>
@@ -1100,6 +1112,8 @@ const idsOf = spec => {
   if (k === 'artist') return allSongs().filter(s => s.a === v).map(s => s.id);
   if (k === 'genre') return [];
   if (k === 'folder') return allSongs().filter(s => s.a === v).map(s => s.id);
+  // 当前文件夹目录下的曲目（folder-view 返回的真实曲目）
+  if (k === 'foldercur') return ((store.folderTree && store.folderTree.tracks) || []).map(s => s.id);
   if (k === 'fav') return allSongs().filter(s => store.favs.has(s.id)).map(s => s.id);
   if (k === 'sel') return [...store.sel];
   if (k === 'cue') return allSongs().filter(s => s.cue).map(s => s.id);
@@ -1107,7 +1121,12 @@ const idsOf = spec => {
 };
 let oauthAddress = '';
 const ACT = {
-  nav: a => { go(a); if (a === 'musicset' && FN.hasTauri && !store.libDirs) FN.authedDirs().then(list => { store.libDirs = list; rerender(); }); },
+  nav: a => {
+    go(a);
+    if (a === 'musicset' && FN.hasTauri && !store.libDirs) FN.authedDirs().then(list => { store.libDirs = list; rerender(); });
+    // 文件夹页：首次进入时拉取音乐库根目录并展开第一个
+    if (a === 'folders' && FN.hasTauri && !store.libRoots) ACT.folderroot();
+  },
   openalbum: (a) => {
     // a 可能是 guid、mock id（a1）或专辑名
     let al = ALBUMS.find(x => x.id === a) || ALBUMS.find(x => x.t === a);
@@ -1152,6 +1171,32 @@ const ACT = {
     if (FN.hasTauri) { FN.favToggle(a).then(ok => { if (ok) rerender(); }); return; }
     store.favs.has(a) ? store.favs.delete(a) : store.favs.add(a); toast(store.favs.has(a) ? '已加入收藏' : '已取消收藏'); rerender();
   },
+  // 收藏整张专辑：服务端只有曲目级收藏，逐首收藏/取消这张专辑下的全部曲目
+  favalbum: a => {
+    const ids = idsOf('al:' + a);
+    if (!ids.length) return toast('专辑曲目尚未加载');
+    if (!FN.hasTauri) {
+      const allFav = ids.every(id => store.favs.has(id));
+      ids.forEach(id => allFav ? store.favs.delete(id) : store.favs.add(id));
+      toast(allFav ? '已取消收藏专辑' : '已收藏 ' + ids.length + ' 首');
+      return rerender();
+    }
+    const allFav = ids.every(id => store.favs.has(id));
+    const targets = allFav ? ids.filter(id => store.favs.has(id)) : ids.filter(id => !store.favs.has(id));
+    if (!targets.length) return rerender();
+    store.toast = { text: allFav ? '正在取消收藏…' : '正在收藏…' };
+    rerender();
+    const p = allFav ? FN.favToggleManyOff(targets) : FN.favToggleMany(targets);
+    p.then(ok => {
+      store.toast = null;
+      toast(ok ? (allFav ? '已取消收藏专辑' : '已收藏 ' + targets.length + ' 首') : '操作失败');
+      rerender();
+    }).catch(e => {
+      store.toast = null;
+      toast('操作失败：' + (e && e.message || e));
+      rerender();
+    });
+  },
   follow: a => { store.follow.has(a) ? store.follow.delete(a) : store.follow.add(a); toast(store.follow.has(a) ? '已关注' : '已取消关注'); rerender(); },
   resume: a => { const r = store.resume.find(x => x[0] === a); play(a, r ? r[1] : 0); rerender(); },
   playall: a => { const ids = idsOf(a); if (ids.length) { setQueue(ids, ids[0]); toast('已播放 ' + ids.length + ' 首'); rerender(); } else toast('没有可播放的歌曲'); },
@@ -1163,9 +1208,34 @@ const ACT = {
   qmove: a => { const [id, d] = a.split(':'), i = store.queue.indexOf(id), j = i + (+d); if (i < 0 || j < 0 || j >= store.queue.length) return; [store.queue[i], store.queue[j]] = [store.queue[j], store.queue[i]]; FN.scheduleSave(); rerender(); },
   qsave: () => {
     if (!store.queue.length) return toast('播放列表为空');
-    const id = 'p' + (store.playlists.length + 1);
-    store.playlists.unshift({ id, t: '队列 · ' + new Date().toLocaleDateString('zh-CN'), n: store.queue.length, pal: PALS[hash(id) % PALS.length], d: '由播放列表保存', songs: store.queue.slice() });
-    toast('已存为歌单'); go('playlists');
+    const name = '队列 · ' + new Date().toLocaleDateString('zh-CN');
+    const ids = store.queue.slice();
+    // 原型环境：只改内存
+    if (!FN.hasTauri) {
+      const id = 'p' + (store.playlists.length + 1);
+      store.playlists.unshift({ id, t: name, n: ids.length, pal: PALS[hash(id) % PALS.length], d: '由播放列表保存', songs: ids });
+      toast('已存为歌单'); go('playlists');
+      return;
+    }
+    // 服务端：先建歌单再加曲目（两步，任何一步失败都不写本地状态）
+    store.toast = { text: '正在保存…' };
+    rerender();
+    FN.playlistCreate(name).then(p => {
+      if (!p) { store.toast = null; toast('保存失败'); return rerender(); }
+      return FN.playlistAddTracks(p.id, ids).then(ok => {
+        store.toast = null;
+        if (!ok) { toast('保存失败'); return rerender(); }
+        p.songs = ids; p.pal = PALS[hash(p.id) % PALS.length]; p.d = '由播放列表保存';
+        store.playlists.unshift(p);
+        toast('已存为歌单');
+        go('playlists');
+        rerender();
+      });
+    }).catch(e => {
+      store.toast = null;
+      toast('保存失败：' + (e && e.message || e));
+      rerender();
+    });
   },
   roam: () => { const ids = allSongs().map(s => s.id).sort(() => Math.random() - .5).slice(0, 30); setQueue(ids, ids[0]); toast('音乐漫游 · 已生成 30 首'); rerender(); },
   more: a => { store.ctx = { kind: songById(a) ? 'song' : 'album', song: songById(a) ? a : null, id: a, x: 760, y: 220 }; rerender(); },
@@ -1206,9 +1276,52 @@ const ACT = {
   albumview: a => { store.albums.view = a; rerender(); },
   artistsort: a => { store.artists.sort = a; rerender(); },
   genre: a => { store.genre = a; go('genre', {}, 'genres'); if (FN.hasTauri) loadDetail('genre', a); },
-  folder: a => { store.folder = a; rerender(); },
+  // 文件夹页：按服务端 folder-view 的绝对路径浏览
+  folderopen: a => {
+    if (!FN.hasTauri) return toast('仅桌面客户端支持文件夹浏览');
+    store.folderPath = a;
+    store.folderTree = null;
+    rerender();
+    FN.folderView(a).then(t => {
+      store.folderTree = t;
+      if (t && t.tracks) FN.addSongs(t.tracks);
+      rerender();
+    });
+  },
+  folderup: () => {
+    const p = store.folderPath || '';
+    if (!p) return;
+    const i = p.lastIndexOf('/');
+    const parent = i > 0 ? p.slice(0, i) : '';
+    ACT.folderopen(parent);
+  },
+  folderroot: () => {
+    if (!FN.hasTauri) return toast('仅桌面客户端支持文件夹浏览');
+    FN.libraryRoots().then(list => {
+      store.libRoots = list;
+      if (list.length) ACT.folderopen(list[0].path);
+      else { store.folderTree = null; store.folderPath = ''; rerender(); }
+    });
+  },
   recentchip: a => { store.recentChip = a; rerender(); },
-  clearrecent: () => { store.recent = []; toast('播放记录已清空'); rerender(); },
+  clearrecent: () => {
+    if (!store.recent.length) return toast('播放记录已清空');
+    if (!FN.hasTauri) { store.recent = []; toast('播放记录已清空'); return rerender(); }
+    // 服务端只有「按 guid 删除播放历史」，没有「清空全部」端点 → 逐条删除当前列表
+    const ids = store.recent.map(r => r.id).filter(Boolean);
+    store.toast = { text: '正在清空…' };
+    rerender();
+    FN.clearPlayHistory(ids).then(ok => {
+      store.toast = null;
+      if (ok) { store.recent = []; toast('播放记录已清空'); }
+      else toast('清空失败');
+      rerender();
+    }).catch(e => {
+      store.toast = null;
+      toast('清空失败：' + (e && e.message || e));
+      rerender();
+    });
+  },
   searchtab: a => { store.search.tab = a; rerender(); },
   searchq: a => { store.search.q = a; store.keepFocus = true; go('search', {}, 'search'); runSearch(a); },
   clearhist: () => { store.search.history = []; toast('搜索历史已清空'); rerender(); },
@@ -1216,7 +1329,24 @@ const ACT = {
   sel: a => { store.sel.has(a) ? store.sel.delete(a) : store.sel.add(a); rerender(); },
   msplay: () => { const ids = [...store.sel]; if (!ids.length) return toast('请先选择歌曲'); setQueue(ids, ids[0]); toast('已播放 ' + ids.length + ' 首'); rerender(); },
   msqueue: () => { store.queue = store.queue.concat([...store.sel].filter(x => !store.queue.includes(x))); toast('已加入 ' + store.sel.size + ' 首'); store.ms = false; store.sel.clear(); rerender(); },
-  msfav: () => { store.sel.forEach(id => store.favs.add(id)); toast('已收藏 ' + store.sel.size + ' 首'); store.ms = false; store.sel.clear(); rerender(); },
+  msfav: () => {
+    const ids = [...store.sel];
+    if (!ids.length) return toast('请先选择歌曲');
+    if (!FN.hasTauri) { ids.forEach(id => store.favs.add(id)); toast('已收藏 ' + ids.length + ' 首'); store.ms = false; store.sel.clear(); return rerender(); }
+    // 服务端没有批量收藏端点 → 逐首收藏（服务端 favorite-track/create 只接受单数 trackGUID）
+    store.toast = { text: '正在收藏…' };
+    rerender();
+    FN.favToggleMany(ids, true).then(ok => {
+      store.toast = null;
+      toast(ok ? '已收藏 ' + ids.length + ' 首' : '部分收藏失败');
+      store.ms = false; store.sel.clear();
+      rerender();
+    }).catch(e => {
+      store.toast = null;
+      toast('收藏失败：' + (e && e.message || e));
+      rerender();
+    });
+  },
   mspl: () => { store.modal = { type: 'addpl', title: '添加到歌单', target: [...store.sel] }; rerender(); },
   newpl: () => { store.modal = { type: 'newpl', title: '新建歌单', name: '' }; rerender(); },  renamepl: a => { const p = store.playlists.find(x => x.id === a); if (p) { store.modal = { type: 'renamepl', title: '重命名歌单', id: a, name: p.t }; rerender(); } },
   delpl: a => { const p = store.playlists.find(x => x.id === a); if (!p) return; store.modal = { type: 'confirm', title: '删除歌单', text: `确定删除歌单「${p.t}」？此操作不会删除歌曲文件。`, ok: '删除', danger: true, onok: 'delpl-do', arg: a }; rerender(); },
@@ -1269,6 +1399,9 @@ const ACT = {
   },
   libdirback: () => { store.libDirCur = ''; store.libDirSubs = []; rerender(); },
   addfolder: () => { store.modal = { type: 'addfolder', title: '添加文件夹' }; rerender(); },
+  // 移除文件夹：服务端 folder-view 的目录来自 shared-library（授权音乐库），
+  // 不是客户端可增删的列表 —— 所以这里的「移除」只退出当前目录，不动服务端。
+  rmfolder: a => { store.folderPath = ''; store.folderTree = null; rerender(); },
   adduser: () => { store.modal = { type: 'adduser', title: '添加用户' }; rerender(); },
   rmfolder: a => { store.modal = { type: 'confirm', title: '移除文件夹', text: `确定从音乐库移除「${a}」？歌曲文件不会被删除。`, ok: '移除', onok: 'rmfolder', arg: a }; rerender(); },
   switchuser: a => { store.users.forEach(u => u.on = u.n === a); store.login.user = a; toast('已切换到 ' + a); rerender(); },
@@ -1375,7 +1508,15 @@ const ACT = {
       }).catch(e => { p.t = old; toast('重命名失败：' + (e && e.message || e)); store.modal = null; rerender(); });
       return;
     }
-    if (m.type === 'addfolder') { if (!val('path')) return toast('请输入路径'); const n = val('path').split('/').pop(); store.folders.push([n, 0, PALS[hash(n) % PALS.length]]); store.modal = null; toast('已添加文件夹 ' + n); rerender(); return; }
+    if (m.type === 'addfolder') {
+      const p = val('path');
+      if (!p) return toast('请输入路径');
+      if (!FN.hasTauri) { store.modal = null; toast('仅桌面客户端支持文件夹浏览'); return rerender(); }
+      // 服务端不接受客户端登记新目录；这里的「添加」= 打开该目录（服务端认可才进得去）
+      store.modal = null;
+      ACT.folderopen(p);
+      return;
+    }
     if (m.type === 'adduser') { if (!val('name')) return toast('请输入用户名'); store.users.push({ n: val('name'), r: '家庭成员', t: 'NAS 账号', on: false }); store.modal = null; toast('已添加用户 ' + val('name')); rerender(); return; }
     if (m.type === 'confirm') { const fn = ACT[m.onok]; store.modal = null; if (fn) { fn(m.arg); } return; }
     store.modal = null; rerender();

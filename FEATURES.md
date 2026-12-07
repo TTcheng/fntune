@@ -32,8 +32,10 @@
 | **歌词滚动** | `/lyric/list?trackGUID=` → LRC 解析 → 逐行高亮 + 自动居中滚动 + 点击跳转；偏移（±10s / 0.1s 步进）与字号生效 |
 | **专辑详情** | `/album/detail` + `/track/album-detail/list` 真实曲目；整轨 CUE 提示条按真实数据 |
 | **歌手详情** | `/artist/detail` + `/track/artist-detail/list`；歌曲/专辑/简介三 tab |
-| **歌单** | `/playlist/detail` + `/track/playlist-detail/list`；四宫格封面取真实曲目封面 |
+| **歌单** | `/playlist/detail` + `/track/playlist-detail/list`；四宫格封面取真实曲目封面。⚠ 2026-12-07 修复：歌单页曾恒为空（`store.playlists` 未与服务端同步） |
 | **歌单写操作** | `create` / `edit` / `delete` / `add-track` / `remove-track`（参数已实测）；E2E 跑通 create→add→rename→delete 全链路 |
+| **文件夹浏览** | `GET /folder-view/list?parentPath=…` 真实目录树 + 曲目；根路径取自 `GET /shared-library/list`（member 可读）。⚠ 2026-12-07 修复：原为 10 个 mock 目录 |
+| **收藏（单曲 / 整专辑 / 批量）** | `favorite-track/create\|delete` body 是 `{trackGUID}` 单数。⚠ 2026-12-07 修复：原发 `trackGuid` 小写，服务端静默失败，收藏实际从未生效 |
 | **服务端搜索** | `/search/track\|album\|artist\|playlist` 四 tab + 关键词高亮 + 搜索历史 |
 | **风格详情** | `/genre/detail` + `/track/genre-detail/list` |
 | **系统媒体控制** | `navigator.mediaSession`（metadata / playbackState / 位置 / 播放键动作绑定） |
@@ -42,17 +44,16 @@
 | 打包（NSIS 安装包） | `FnTune_0.1.0_x64-setup.exe` 2.31 MB；`fntune.exe` 9.61 MB（含 hls.js） |
 | 端到端自动化钩子 | 仅 debug 构建（`FT_E2E_*` 驱动真实登录 + 转码 + 第二批自检） |
 
-## 二、未实现 — 导航页（2 项）
+## 二、未实现 — 导航页（✅ 2026-12-07 全部完成）
 
-### 1. 文件夹页
-- **现状**：只有根节点；`FOLDERS` 在 `hydrate()` 里被 `refill(FOLDERS, [])` 清空
-- **缺**：目录树、面包屑、按目录列曲目
-- **服务端端点**：`GET /folder-view/list`、`GET /folder-view/playable-tracks`
-- **备注**：服务端该端点需要额外参数（实测 `100002 invalid arguments`），需继续逆向参数形状
+### 1. 文件夹页 ✅ 已实现
+- **端点形状已逆向**：`GET /folder-view/list?parentPath=<绝对路径>&sort=title,asc` → `{folder:{name,path,itemCount,folders,tracks}}`
+- **根路径来源**：`GET /shared-library/list`（member 可读）
+- **现状**：目录树 + 上级导航 + 按目录列真实曲目
 
-### 2. 收藏页 · 专辑 tab
-- **现状**：只有歌曲 tab
-- **缺**：专辑 tab（服务端无「收藏的专辑」端点，需用收藏曲目反查专辑）
+### 2. 收藏页 · 专辑 tab ✅ 已实现
+- **端点形状已逆向**：服务端只有**曲目级**收藏，没有「收藏的专辑」端点
+- **现状**：专辑列表按收藏曲目的 `alId` 聚合（与官方客户端同一语义）；专辑详情的红心 = 收藏该专辑全部曲目
 
 ---
 
@@ -163,19 +164,22 @@
 `#1 文件夹页` · `#2 收藏页专辑 tab`
 `#32 断线重连` · `#33 虚拟列表` · `#34 深链` · `#35 多语言` · `#36 单实例` · `#37 日志面板`
 
-### 第四批 — 假实现清理（未开始 · 详见第九节）
+### 第四批 — 假实现清理（进行中 · 详见第九节）
 
 按「用户可见度 × 修复成本」排序：
 
-1. **收藏页专辑 tab + 专辑收藏按钮**（`app.js:294`/`app.js:400`）—— guid 语义错配，属真 bug
-2. **移除文件夹死循环**（`app.js:1221`）—— `onok` 指回自身
-3. **用户管理页 mock**（`data.js:219`）—— 接 `/user/list|create|edit|delete`
-4. **文件夹页空树**（`net.js:614`）—— 需逆向 `/folder-view/list` 参数
-5. **死开关清理**（9.1 表 16 项）—— 逐项「接线或隐藏」
-6. **队列落盘截断 200**（`net.js:233`）—— 改全量落盘
-7. **网格虚拟化**（`app.js:146`）
-8. **原生 SMTC**（`smtc.rs` 未编译）—— 需解决 `windows` crate 版本并存
-9. **托盘 / 最小化到托盘**（`tauri-plugin-tray-icon`）
+1. **歌单页恒为空**（`net.js` hydrate）—— ✅ **2026-12-07 已修**：`store.playlists` 未与服务端同步，已补同步 + 回归用例
+2. **收藏页专辑 tab + 专辑收藏按钮** —— ✅ **2026-12-07 已修**：专辑 guid 当曲目 guid 用；服务端只有曲目级收藏，改为按 `alId` 聚合 + 逐首收藏
+3. **移除文件夹死循环** —— ✅ **2026-12-07 已修**：`onok` 指回自身；该按钮本就无 UI 入口（死代码）
+4. **假成功写操作**（批量收藏 / 存为歌单 / 清空记录）—— ✅ **2026-12-07 已修**：三处只报成功从不落库，现已接真实端点
+5. **收藏参数名 bug**（`trackGuid` → `trackGUID`）—— ✅ **2026-12-07 已修**：服务端静默返回 `100001`，收藏功能实际从未生效
+6. **文件夹页假目录** —— ✅ **2026-12-07 已修**：改为接 `GET /folder-view/list`，根路径取自 `GET /shared-library/list`
+7. **用户管理页 mock**（`data.js:219`）—— 接 `/user/list|create|edit|delete`
+8. **死开关清理**（9.1 表 16 项）—— 逐项「接线或隐藏」
+9. **队列落盘截断 200**（`net.js:233`）—— 改全量落盘
+10. **网格虚拟化**（`app.js:146`）
+11. **原生 SMTC**（`smtc.rs` 未编译）—— 需解决 `windows` crate 版本并存
+12. **托盘 / 最小化到托盘**（`tauri-plugin-tray-icon`）
 
 ---
 
@@ -209,14 +213,36 @@
 
 | 页面 | 位置 | 问题 |
 |---|---|---|
-| 文件夹页 | `client/net.js:614` | `refill(FOLDERS, [])` 清空，目录树永远只有根节点 + 3 个假目录 |
+| 歌单页 | `client/net.js`（hydrate） | ✅ **2026-12-07 已修**：`hydrate()` 只灌全局 `PLAYLISTS`，从未同步 `store.playlists`，而视图读的是 `store.playlists` → 生产环境歌单页恒为空。修复：hydrate 末尾补 `store.playlists = PLAYLISTS.map(...)` + 回归用例 |
+| 文件夹页 | `client/app.js` `VIEWS.folders` | ✅ **2026-12-07 已修**：原用 `store.folders`（`FOLDERS` 的浅拷贝，含 10 个 mock 目录名），且 `refill(FOLDERS, [])` 清的是全局数组、清不到副本 → 生产环境一直显示假目录。改为接服务端 `GET /folder-view/list?parentPath=…`，根路径取自 `GET /shared-library/list`（member 可读；`/app-center/authed-dir/list` 是 admin only） |
 | 用户管理页 | `client/data.js:219`、`client/net.js:579` | 数据源是 `USERS` mock；`hydrate()` 后被重置为当前用户单条；`adduser`/`switchuser` 只改内存 |
-| 收藏页「专辑」tab | `client/app.js:400` | 用 `store.favs` 匹配**专辑** guid，但 `store.favs` 存的是**曲目** guid（`net.js:575`）→ 恒为空 |
-| 专辑详情「收藏」按钮 | `client/app.js:294` | 把专辑 guid 当曲目 guid 传给 `/favorite-track/create` → 服务端拒绝 |
-| 移除文件夹 | `client/app.js:1221` | `ACT.rmfolder` 的 `onok` 指回自身 → 确认框套确认框，删不掉 |
-| 关注歌手 | `client/app.js:1103` | `store.follow` 仅内存，不落盘、切页即丢 |
-| 首页「最近添加 14 张专辑」 | `client/app.js:243` | 硬编码文案与数字 |
-| 搜索历史 | `client/app.js:988` | 仅内存，重启即丢（未进 `settings.json`） |
+| 收藏页「专辑」tab | `client/app.js` `VIEWS.favorites` | ✅ **2026-12-07 已修**：原用 `store.favs` 匹配**专辑** guid，但 `store.favs` 存的是**曲目** guid → 恒为空。改为按收藏曲目的 `alId` 聚合出专辑（与官方客户端同一语义） |
+| 专辑详情「收藏」按钮 | `client/app.js` `VIEWS.album` | ✅ **2026-12-07 已修**：原把专辑 guid 当曲目 guid 传给 `/favorite-track/create` → 服务端拒绝。服务端只有**曲目级**收藏（官方客户端的专辑页也没有「收藏专辑」按钮），改为逐首收藏/取消这张专辑下的全部曲目 |
+| 移除文件夹 | `client/app.js` `ACT.rmfolder` | ✅ **2026-12-07 已修**：原 `onok` 指回自身 → 确认框套确认框；且该按钮无任何 UI 入口（死代码）。现在只退出当前目录，不动服务端 |
+| 关注歌手 | `client/app.js` `ACT.follow` | `store.follow` 仅内存，不落盘、切页即丢 |
+| 首页「最近添加 14 张专辑」 | `client/app.js` | 硬编码文案与数字 |
+| 搜索历史 | `client/app.js` | 仅内存，重启即丢（未进 `settings.json`） |
+
+### 9.2.1 假成功写操作 — 只报成功，从不落库（✅ 2026-12-07 已修）
+
+| 操作 | 原状 | 现状 |
+|---|---|---|
+| 批量收藏（`msfav`） | 只改 `store.favs` 内存，服务端无记录 | 逐首 `POST /favorite-track/create`，失败的单独回滚 |
+| 存为歌单（`qsave`） | 只往 `store.playlists` 插一条本地假歌单 | `POST /playlist/create` + `POST /playlist/add-track`，两步成功才写本地 |
+| 清空播放记录（`clearrecent`） | 只清 `store.recent` 内存 | `POST /play-history/delete {trackGUIDs:[…]}`（服务端只有按 guid 删除，无「清空全部」端点） |
+
+### 9.2.2 收藏功能曾整体失效（✅ 2026-12-07 已修）
+
+`POST /favorite-track/create|delete` 的参数名服务端只认 **`trackGUID`**（单数）。
+原代码发的是 `trackGuid`（小写 uid）→ 服务端返回 `100001 unknown error`，而客户端的
+乐观更新让 UI 看起来收藏成功了。实测确认：
+
+```
+favorite-track/create {trackGUID: "<guid>"}  → {"code":0}
+favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown error"}
+```
+
+
 
 ### 9.3 系统集成 — 整块缺失
 
@@ -262,6 +288,11 @@
 | 转码心跳 | `POST /track/transcode/heartbeat` + 停止时 `POST /track/transcode/quit`（不 quit 会堆积服务端任务） |
 | 歌词 | `GET /lyric/list?trackGUID=`（参数名全大写 GUID）；返回 `{list:[{guid,source,content}]}`，`source:1` 原文 |
 | 搜索 | `GET /search/track?q=`（`search/suggest` 返回 `{track:{total,items}}`） |
+| **收藏写** | `POST /favorite-track/create\|delete` body 是 **`{trackGUID:"<单个 guid>"}`（单数）**。写成 `trackGuid`（小写 uid）服务端返回 `100001 unknown error` —— 收藏会静默失效。官方客户端同样只提供单数参数，没有批量端点 |
+| **播放历史清理** | `POST /play-history/delete` body 是 **`{trackGUIDs:["<guid>",…]}`（复数数组）**。服务端没有「清空全部」端点，要清空只能把当前列表的 guid 全传一次 |
+| **文件夹浏览** | `GET /folder-view/list?parentPath=<绝对路径>&sort=title,asc` → `{folder:{name,path,itemCount,folders:[{name,path,itemCount}],tracks:[曲目]}}`。`parentPath` 必须是服务端认可的路径：传空串 → `100002`，传 `/` 或非授权路径 → `100005` |
+| **音乐库根目录** | `GET /shared-library/list` → `{list:[{guid,name,path,…}]}`，`path` 即 folder-view 的根路径（如 `/vol2/1000/raid/media/music`）。**member 账号可读**；`GET /app-center/authed-dir/list` 与 `GET /settings/server` 是 admin only |
+| **歌单创建** | `POST /playlist/create` body `{name}` → `{guid,name,coverId,createdAt,updatedAt}`。加曲目 `POST /playlist/add-track {guid,trackGUIDs:[…]}` |
 | 详情参数名 | 专辑 `albumGUID`、歌手 `artistGUID`、歌单 `playlistGUID`、风格 `genreGUID`（**全部大写 GUID**） |
 | NAS OAuth | `GET /sys/config` → `data.nasOAuth.clientId`；`/signin?client_id=…&redirect_uri=…&app_name=brand.music` → 回调带 `code` → `POST /user/auth-login {code, deviceId}` |
 | COEP | API 响应带 `cross-origin-embedder-policy: require-corp` → WebView 内直连跨域媒体必被拦，必须走 Rust 代理 |
@@ -275,7 +306,7 @@
 | 测试 | 位置 | 数量 |
 |---|---|---|
 | Rust 单元测试 | `src-tauri/src/{api,oauth,media,tls,secret,store}.rs` | 29（SHA-256 向量、地址归一化、地址拒绝、路径白名单、OAuth URL 生成、OAuth code 提取、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移等） |
-| 前端纯函数测试 | `client/{net,config,lifecycle,playbar,scroll}.test.mjs` | 38（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、播放条进度同源、布局不溢出、页面滚动分区等） |
+| 前端纯函数测试 | `client/{net,config,lifecycle,playbar,scroll}.test.mjs` | 48（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、播放条进度同源、布局不溢出、页面滚动分区、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**等） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
 

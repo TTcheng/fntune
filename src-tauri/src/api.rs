@@ -22,6 +22,7 @@ const ENDPOINTS: &[(&str, &str, bool)] = &[
     ("GET", "/artist/detail", false),
     ("GET", "/artist/list", false),
     ("GET", "/favorite-track/list", false),
+    ("GET", "/folder-view/list", false),
     ("GET", "/genre/detail", false),
     ("GET", "/genre/list", false),
     ("GET", "/lyric/list", false),
@@ -33,6 +34,7 @@ const ENDPOINTS: &[(&str, &str, bool)] = &[
     ("GET", "/search/playlist", false),
     ("GET", "/search/suggest", false),
     ("GET", "/search/track", false),
+    ("GET", "/shared-library/list", false),
     ("GET", "/track/album-detail/list", false),
     ("GET", "/track/artist-detail/list", false),
     ("GET", "/track/genre-detail/list", false),
@@ -40,6 +42,7 @@ const ENDPOINTS: &[(&str, &str, bool)] = &[
     ("GET", "/track/playlist-detail/list", false),
     ("POST", "/favorite-track/create", true),
     ("POST", "/favorite-track/delete", true),
+    ("POST", "/play-history/delete", true),
     ("POST", "/playlist/add-track", true),
     ("POST", "/playlist/create", true),
     ("POST", "/playlist/delete", true),
@@ -695,6 +698,10 @@ mod tests {
         assert_eq!(authorize("get", "/playlist/detail").unwrap(), false);
         assert_eq!(authorize("POST", "/playlist/add-track").unwrap(), true);
         assert_eq!(authorize("POST", "/track/transcode/quit").unwrap(), true);
+        // 文件夹浏览 / 播放历史清理（2026-12-07 接入）
+        assert_eq!(authorize("GET", "/folder-view/list").unwrap(), false);
+        assert_eq!(authorize("GET", "/shared-library/list").unwrap(), false);
+        assert_eq!(authorize("POST", "/play-history/delete").unwrap(), true);
     }
 
     #[test]
