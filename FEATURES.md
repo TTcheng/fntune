@@ -8,22 +8,21 @@
 
 ---
 
-## 一、已实现并实机验证（27 项）
+## 一、已实现并实机验证（29 项）
 
 | 功能 | 验证证据 |
 |---|---|
 | 连接 NAS（地址校验 / 归一化） | `parse_base` 单测；`:5666` → `:5667` 自动升级 |
-| 独立音乐账号密码登录 | SHA-256 → `music-token` 落盘 `%APPDATA%\FnTune\store.json` |
+| 独立音乐账号密码登录 | SHA-256 → `music-token` 落盘 `%APPDATA%\FnTune\session.json` |
 | **NAS 账号（OAuth）登录** | 子窗口打开 `/signin?client_id=…&redirect_uri=fnmusic://oauth` → 拦回调取 code → `/user/auth-login`；`signin_url`/`extract_code` 单测 |
 | 会话持久化 + 自动恢复 | 重启后 `HYDRATE_OK`，无需重新登录 |
 | 播放状态持久化 | 重启回到上次曲目与位置（实测 37s）、**暂停态**、队列/音量/播放模式全恢复 |
 | **令牌 DPAPI 加密存储** | `token_encrypted: true`，密文经 base64 入盘；只有当前 Windows 用户可解；旧版明文自动升级 |
 | 曲库列表（曲目 / 专辑 / 歌手 / 风格） | 2453 曲目 / 817 专辑 / 1142 歌手 / 33 风格 |
-| 封面加载 | `fnmedia://` 代理注入 token，实测 1425×1425 |
-| **真实封面接入全站** | 播放条 / 曲目表 / 专辑墙 / 详情头 / 四宫格均用服务端封面，缺省时生成式 SVG 兜底 |
+| **真实封面接入全站** | 播放条 / 曲目表 / 专辑墙 / 详情头 / 四宫格均用服务端封面（实测 1425×1425），缺省时生成式 SVG 兜底 |
 | 音频播放（Range / seek） | `duration=338.55s, readyState=4, paused=false` |
 | **DSD/DTS/APE 转码播放** | `/track/transcode` → fMP4 HLS → hls.js 1.7.4（`client/vendor/`）；实测 `duration=338.55, currentTime=7.78, hls=true` |
-| 收藏增删 | `POST /favorite-track/create|delete`，失败回滚 |
+| **收藏（单曲 / 整专辑 / 批量）** | `favorite-track/create\|delete` body 是 `{trackGUID}` 单数。⚠ 2026-12-07 修复：原发 `trackGuid` 小写，服务端静默失败，收藏实际从未生效 |
 | 播放条控制 | 播放 / 暂停 / 上一首 / 下一首 / 进度 / 音量 / 4 种播放模式 |
 | 播放队列（增删 / 排序 / 清空） | 队列抽屉可操作 |
 | 命令面板（Ctrl+K） | 分组命令 + 歌曲搜索 |
@@ -32,12 +31,11 @@
 | **歌词滚动** | `/lyric/list?trackGUID=` → LRC 解析 → 逐行高亮 + 自动居中滚动 + 点击跳转；偏移（±10s / 0.1s 步进）与字号生效 |
 | **专辑详情** | `/album/detail` + `/track/album-detail/list` 真实曲目；整轨 CUE 提示条按真实数据 |
 | **歌手详情** | `/artist/detail` + `/track/artist-detail/list`；歌曲/专辑/简介三 tab |
+| **风格详情** | `/genre/detail` + `/track/genre-detail/list` |
 | **歌单** | `/playlist/detail` + `/track/playlist-detail/list`；四宫格封面取真实曲目封面。⚠ 2026-12-07 修复：歌单页曾恒为空（`store.playlists` 未与服务端同步） |
 | **歌单写操作** | `create` / `edit` / `delete` / `add-track` / `remove-track`（参数已实测）；E2E 跑通 create→add→rename→delete 全链路 |
 | **文件夹浏览** | `GET /folder-view/list?parentPath=…` 真实目录树 + 曲目；根路径取自 `GET /shared-library/list`（member 可读）。⚠ 2026-12-07 修复：原为 10 个 mock 目录 |
-| **收藏（单曲 / 整专辑 / 批量）** | `favorite-track/create\|delete` body 是 `{trackGUID}` 单数。⚠ 2026-12-07 修复：原发 `trackGuid` 小写，服务端静默失败，收藏实际从未生效 |
 | **服务端搜索** | `/search/track\|album\|artist\|playlist` 四 tab + 关键词高亮 + 搜索历史 |
-| **风格详情** | `/genre/detail` + `/track/genre-detail/list` |
 | **系统媒体控制** | `navigator.mediaSession`（metadata / playbackState / 位置 / 播放键动作绑定） |
 | **音乐库管理** | `/app-center/authed-dir/list` + `/sub/list?parent=` 子目录浏览（**仅 admin 可见**，member 显示"仅管理员账号可见"提示） |
 | 播放位置预载（不自动出声） | `load()` + `loadedmetadata` 后 seek，仅取元数据 |
@@ -59,26 +57,25 @@
 
 ## 三、未实现 — 播放器（4 项）
 
+> 频谱 / 均衡器 / 响度均衡这三项的**代码证据**见[第九节 9.1 死开关](#91-死开关--设置项有控件无任何读取方)，此处只写「要做什么」。
+
 ### 3. 频谱可视化
-- **现状**：`Math.sin` 假动画
 - **缺**：WebAudio `AnalyserNode` + `AudioContext` 实时取频段
 - **备注**：需把 `<audio>` 接到 `MediaElementAudioSourceNode`（跨域需 CORS，fnmedia 代理已放行）
 
 ### 4. 均衡器
-- **现状**：只改 `store.set.eqBands` 里的 UI 数字
 - **缺**：WebAudio `BiquadFilterNode` × 10 段（31Hz–16kHz）真实接入
 
 ### 5. 响度均衡 / 音频增强
-- **现状**：纯开关
 - **缺**：`set-audio-enhancement` 命令或 `DynamicsCompressorNode`
 
 ### 6. 歌词翻译行
 - **现状**：翻译开关存在，但服务端翻译是独立 `source:2` 条目，按时间轴对齐后仅在有值时显示
-- **缺**：本批已实现对齐逻辑，实测库内曲目未验证到翻译条目（测试账号曲库无翻译）
+- **缺**：对齐逻辑已实现，实测库内曲目未验证到翻译条目（测试账号曲库无翻译）
 
 ---
 
-## 四、未实现 — 系统集成（5 项）
+## 四、未实现 — 系统集成（6 项）
 
 | # | 功能 | 缺什么 |
 |---|---|---|
@@ -98,7 +95,7 @@
 | 13 | mDNS 自动发现 | 无 | 官方用 `_trim_music._tcp`，发现后地址落 `host:5666`；需 Rust mDNS 扫描 |
 | 14 | fnID / 公网中继 | 无 | 需 fnOS 云账号体系 |
 | 15 | 访问码（access code） | 无 | 官方有 `access-code-required` 阶段；正则 `/^[a-z\d]{6,32}$/iu` |
-| 16 | 多服务器切换 | 无 | 当前单服务器，`store.json` 只存一个 base |
+| 16 | 多服务器切换 | 无 | 当前单服务器，`session.json` 只存一个 base |
 
 ---
 
@@ -118,68 +115,46 @@
 
 ---
 
-## 七、未实现 — 体验与工程（6 项）
+## 七、未实现 — 体验与工程（7 项）
 
 | # | 功能 | 现状 | 缺什么 |
 |---|---|---|---|
 | 31 | 证书固定（严格模式） | 已实现**严格模式**（用户把 fnOS 证书放到 `%APPDATA%\FnTune\server.pem` 即启用严格校验）+ 指纹展示；**自动 TOFU 未实现** | Rust 生态里 reqwest/native-tls 都不暴露对端证书（`peer_certificates` 未公开），自动记录指纹需要 TLS 层自行取证书，只有 OpenSSL 后端的 `openssl` crate 支持而它要求额外运行时 |
 | 32 | 失败重试 / 断线重连 | 无 | 需退避重试 + 连接状态机 |
-| 33 | 虚拟列表 | 全量重绘 | 十万级曲库会卡；需窗口化渲染 |
+| 33 | 虚拟列表 | 表格已窗口化（±24 行 + 增量挪行）；**网格未做**（`vgrid` 只追加不回收） | 十万级曲库的网格会卡；需窗口化或回收 |
 | 34 | 深链 / 协议注册 | `fnmusic://` 已注册（OAuth 回调用），但未做深链解析 | `fnmusic://track/<guid>` 之类的打开链接 |
 | 35 | 多语言 | 仅简体中文 | 设计稿 §8 明确其余为占位 |
 | 36 | 单实例 | 可开多个实例 | 需单实例锁 + 二次启动提到前台 |
-| 37 | 日志查看 / 崩溃上报 | 仅 `probe.log` | 需 `tauri-plugin-log` + 用户可见的反馈入口 |
+| 37 | 日志查看 / 崩溃上报 | 仅 `probe.log`（无轮转）+ `audit.log`（写操作审计） | 需 `tauri-plugin-log` + 用户可见的反馈入口 |
 
 ---
 
 ## 八、实施进度
 
-### 第一批 — 解锁核心体验（✅ 已完成 2026-12-06）
+### 已完成
 
-| 项 | 状态 |
-|---|---|
-| DSD 播放（转码 + fMP4 HLS + hls.js） | ✅ 实测可播 |
-| NAS 账号 OAuth 登录 | ✅ 子窗口 + 回调拦截 |
-| 歌词滚动 | ✅ LRC 解析 + 高亮 |
-| 专辑 / 歌手详情 | ✅ |
-| 歌单（读 + 写） | ✅ 四宫格封面 + 增删改 |
-| 服务端搜索 | ✅ 四 tab |
-| 系统媒体（mediaSession） | ✅ |
+第一批（2026-12-06，解锁核心体验）与第二批（2026-12-06，管理能力与安全加固）均已完成，明细见[第一节](#一已实现并实机验证29-项)。第三批（2026-12-06，剩余功能）未开始。
 
-### 第二批 — 管理能力与安全加固（✅ 已完成 2026-12-06）
+### 第四批 — 假实现清理（进行中）
 
-| 项 | 状态 |
-|---|---|
-| 音乐库管理（授权目录 + 子目录） | ✅ 仅 admin 可见，member 有明确提示 |
-| 歌单写操作 | ✅ create/edit/delete/add-track/remove-track + 失败回滚 |
-| TLS 严格模式 + 指纹展示 | ✅（自动 TOFU 降级为「严格模式 + 指纹展示」，原因见 §7-31） |
-| 令牌 DPAPI 加密 | ✅ |
+2026-12-07 的源码复核发现一批「UI 上看得见、背后没接线」的问题，已修 6 项，剩 6 项。按「用户可见度 × 修复成本」排序：
 
-### 第三批 — 剩余项（未开始）
+| # | 项 | 状态 |
+|---|---|---|
+| 1 | 歌单页恒为空 | ✅ 已修 —— `store.playlists` 未与服务端同步 |
+| 2 | 收藏页专辑 tab + 专辑收藏按钮 | ✅ 已修 —— guid 语义错配，改为按 `alId` 聚合 + 逐首收藏 |
+| 3 | 移除文件夹死循环 | ✅ 已修 —— `onok` 指回自身 |
+| 4 | 假成功写操作（批量收藏 / 存为歌单 / 清空记录） | ✅ 已修 —— 三处只报成功从不落库 |
+| 5 | 收藏参数名 bug（`trackGuid` → `trackGUID`） | ✅ 已修 —— 服务端静默失败，收藏实际从未生效 |
+| 6 | 文件夹页假目录 | ✅ 已修 —— 改接 `GET /folder-view/list` |
+| 7 | 用户管理页 mock | ⬜ 接 `/user/list\|create\|edit\|delete` |
+| 8 | 死开关清理（[9.1](#91-死开关--设置项有控件无任何读取方) 16 项） | ⬜ 逐项「接线或隐藏」 |
+| 9 | 队列落盘截断 200（`client/net.js:233`） | ⬜ 改全量落盘 |
+| 10 | 网格虚拟化（`client/app.js:157`） | ⬜ |
+| 11 | 原生 SMTC（`smtc.rs` 未编译） | ⬜ 需解决 `windows` crate 版本并存 |
+| 12 | 托盘 / 最小化到托盘 | ⬜ 需 `tauri-plugin-tray-icon` |
 
-`#25 刮削/校正` · `#26 用户管理` · `#27 共享库` · `#28 下载` · `#29 歌词下载任务` · `#30 服务器设置`
-`#3 频谱` · `#4 均衡器` · `#5 响度均衡` · `#6 歌词翻译`
-`#7 原生 SMTC` · `#8 媒体键` · `#9 托盘` · `#10 跳转列表` · `#11 自动更新` · `#12 代码签名`
-`#13 mDNS` · `#14 fnID/中继` · `#15 访问码` · `#16 多服务器`
-`#1 文件夹页` · `#2 收藏页专辑 tab`
-`#32 断线重连` · `#33 虚拟列表` · `#34 深链` · `#35 多语言` · `#36 单实例` · `#37 日志面板`
-
-### 第四批 — 假实现清理（进行中 · 详见第九节）
-
-按「用户可见度 × 修复成本」排序：
-
-1. **歌单页恒为空**（`net.js` hydrate）—— ✅ **2026-12-07 已修**：`store.playlists` 未与服务端同步，已补同步 + 回归用例
-2. **收藏页专辑 tab + 专辑收藏按钮** —— ✅ **2026-12-07 已修**：专辑 guid 当曲目 guid 用；服务端只有曲目级收藏，改为按 `alId` 聚合 + 逐首收藏
-3. **移除文件夹死循环** —— ✅ **2026-12-07 已修**：`onok` 指回自身；该按钮本就无 UI 入口（死代码）
-4. **假成功写操作**（批量收藏 / 存为歌单 / 清空记录）—— ✅ **2026-12-07 已修**：三处只报成功从不落库，现已接真实端点
-5. **收藏参数名 bug**（`trackGuid` → `trackGUID`）—— ✅ **2026-12-07 已修**：服务端静默返回 `100001`，收藏功能实际从未生效
-6. **文件夹页假目录** —— ✅ **2026-12-07 已修**：改为接 `GET /folder-view/list`，根路径取自 `GET /shared-library/list`
-7. **用户管理页 mock**（`data.js:219`）—— 接 `/user/list|create|edit|delete`
-8. **死开关清理**（9.1 表 16 项）—— 逐项「接线或隐藏」
-9. **队列落盘截断 200**（`net.js:233`）—— 改全量落盘
-10. **网格虚拟化**（`app.js:146`）
-11. **原生 SMTC**（`smtc.rs` 未编译）—— 需解决 `windows` crate 版本并存
-12. **托盘 / 最小化到托盘**（`tauri-plugin-tray-icon`）
+各项的代码证据见[第九节](#九假实现与死开关清单2026-12-07-源码复核)。
 
 ---
 
@@ -192,36 +167,35 @@
 
 | 设置项 | 位置 | 证据 |
 |---|---|---|
-| 频谱可视化 | `client/app.js:646` | `Math.sin` 造动画；全项目 `AnalyserNode` 0 命中 |
-| 均衡器 10 段 | `client/app.js:545` | 只改 `store.set.eqBands` 数字；`AudioContext`/`BiquadFilter` 0 命中 |
-| 响度均衡 | `client/app.js:541` | `store.set.loudness` 无读取方 |
-| 转码格式 | `client/app.js:538` | `store.set.trans` 无读取方；转码请求写死 `{codec:'flac', bitrate:256}`（`client/net.js:685`） |
-| 播放音质 | `client/app.js:537` | `store.set.quality` 仅用于顶栏文字展示（`app.js:91`），不影响请求 |
-| 自动缓存 / 网络切换 | `client/app.js:539-540` | `autoCache`/`cache` 无读取方 |
-| 液态玻璃 / 高级动画 | `client/app.js:529-530` | CSS 无 `data-glass`/`data-anim` 规则 |
-| 频谱配色 | `client/app.js:532` | `store.set.specColor` 无读取方 |
-| 界面语言 | `client/app.js:533` | `store.set.lang` 无读取方，无 i18n 框架 |
-| 主题「跟随系统」 | `client/app.js:1131` | 只弹 toast；CSS 无 `data-theme=auto`，未接 `prefers-color-scheme` |
-| 服务器「转码上限」 | `client/app.js:631` | `store.set.bitrate` 无读取方（同上，转码写死 256） |
-| 服务器「缓存目录 / 清理」 | `client/app.js:632` | 纯 `toast` 假反馈 |
-| 检查更新 | `client/app.js:565` | 纯 `toast` |
-| 「在文件管理器打开」 | `client/app.js:391` | 纯 `toast` |
-| 「复制文件名」 | `client/app.js:748` | 纯 `toast` |
-| 用户「权限」按钮 | `client/app.js:611` | 纯 `toast` |
+| 频谱可视化 | `client/app.js:710` | `Math.sin` 造动画；全项目 `AnalyserNode` 0 命中 |
+| 均衡器 10 段 | `client/app.js:609` | 只改 `store.set.eqBands` 数字；`AudioContext`/`BiquadFilter` 0 命中 |
+| 响度均衡 | `client/app.js:605` | `store.set.loudness` 无读取方 |
+| 转码格式 | `client/app.js:602` | `store.set.trans` 无读取方；转码请求写死 `{codec:'flac', bitrate:256}`（`client/net.js` 的 `startTranscode`） |
+| 播放音质 | `client/app.js:93` | `store.set.quality` 仅用于顶栏文字展示，不影响请求 |
+| 自动缓存 / 网络切换 | `client/app.js:603` | `autoCache`/`cache` 无读取方 |
+| 液态玻璃 / 高级动画 | `client/app.js:593` | CSS 无 `data-glass`/`data-anim` 规则 |
+| 频谱配色 | `client/app.js:596` | `store.set.specColor` 无读取方 |
+| 界面语言 | `client/app.js:597` | `store.set.lang` 无读取方，无 i18n 框架 |
+| 主题「跟随系统」 | `client/app.js:1253` | 只弹 toast；CSS 无 `data-theme=auto`，未接 `prefers-color-scheme` |
+| 服务器「转码上限」 | `client/app.js:695` | `store.set.bitrate` 无读取方（同上，转码写死 256） |
+| 服务器「缓存目录 / 清理」 | `client/app.js:696` | 纯 `toast` 假反馈 |
+| 检查更新 | `client/app.js:629` | 纯 `toast` |
+| 「复制文件名」 | `client/app.js:812` | 纯 `toast` |
+| 用户「权限」按钮 | `client/app.js:675` | 纯 `toast` |
 
 ### 9.2 假数据页 — 页面能渲染，但不是真实数据
 
 | 页面 | 位置 | 问题 |
 |---|---|---|
-| 歌单页 | `client/net.js`（hydrate） | ✅ **2026-12-07 已修**：`hydrate()` 只灌全局 `PLAYLISTS`，从未同步 `store.playlists`，而视图读的是 `store.playlists` → 生产环境歌单页恒为空。修复：hydrate 末尾补 `store.playlists = PLAYLISTS.map(...)` + 回归用例 |
+| 歌单页 | `client/net.js`（`hydrate`） | ✅ **2026-12-07 已修**：`hydrate()` 只灌全局 `PLAYLISTS`，从未同步 `store.playlists`，而视图读的是 `store.playlists` → 生产环境歌单页恒为空。修复：hydrate 末尾补 `store.playlists = PLAYLISTS.map(...)` + 回归用例 |
 | 文件夹页 | `client/app.js` `VIEWS.folders` | ✅ **2026-12-07 已修**：原用 `store.folders`（`FOLDERS` 的浅拷贝，含 10 个 mock 目录名），且 `refill(FOLDERS, [])` 清的是全局数组、清不到副本 → 生产环境一直显示假目录。改为接服务端 `GET /folder-view/list?parentPath=…`，根路径取自 `GET /shared-library/list`（member 可读；`/app-center/authed-dir/list` 是 admin only） |
-| 用户管理页 | `client/data.js:219`、`client/net.js:579` | 数据源是 `USERS` mock；`hydrate()` 后被重置为当前用户单条；`adduser`/`switchuser` 只改内存 |
-| 收藏页「专辑」tab | `client/app.js` `VIEWS.favorites` | ✅ **2026-12-07 已修**：原用 `store.favs` 匹配**专辑** guid，但 `store.favs` 存的是**曲目** guid → 恒为空。改为按收藏曲目的 `alId` 聚合出专辑（与官方客户端同一语义） |
-| 专辑详情「收藏」按钮 | `client/app.js` `VIEWS.album` | ✅ **2026-12-07 已修**：原把专辑 guid 当曲目 guid 传给 `/favorite-track/create` → 服务端拒绝。服务端只有**曲目级**收藏（官方客户端的专辑页也没有「收藏专辑」按钮），改为逐首收藏/取消这张专辑下的全部曲目 |
-| 移除文件夹 | `client/app.js` `ACT.rmfolder` | ✅ **2026-12-07 已修**：原 `onok` 指回自身 → 确认框套确认框；且该按钮无任何 UI 入口（死代码）。现在只退出当前目录，不动服务端 |
-| 关注歌手 | `client/app.js` `ACT.follow` | `store.follow` 仅内存，不落盘、切页即丢 |
-| 首页「最近添加 14 张专辑」 | `client/app.js` | 硬编码文案与数字 |
-| 搜索历史 | `client/app.js` | 仅内存，重启即丢（未进 `settings.json`） |
+| 用户管理页 | `client/data.js:218`、`client/net.js`（`rebuildDerived`） | 数据源是 `USERS` mock；`hydrate()` 后被重置为当前用户单条；`adduser`/`switchuser` 只改内存 |
+| 收藏页「专辑」tab | `client/app.js:463` `VIEWS.favorites` | ✅ **2026-12-07 已修**：原用 `store.favs` 匹配**专辑** guid，但 `store.favs` 存的是**曲目** guid → 恒为空。改为按收藏曲目的 `alId` 聚合出专辑（与官方客户端同一语义） |
+| 专辑详情「收藏」按钮 | `client/app.js:351` `VIEWS.album` | ✅ **2026-12-07 已修**：原把专辑 guid 当曲目 guid 传给 `/favorite-track/create` → 服务端拒绝。服务端只有**曲目级**收藏（官方客户端的专辑页也没有「收藏专辑」按钮），改为逐首收藏/取消这张专辑下的全部曲目 |
+| 移除文件夹 | `client/app.js:1404` `ACT.rmfolder` | ✅ **2026-12-07 已修**：原 `onok` 指回自身 → 确认框套确认框；且该按钮无任何 UI 入口（死代码）。现在只退出当前目录，不动服务端 |
+| 关注歌手 | `client/app.js:1200` `ACT.follow` | `store.follow` 仅内存，不落盘、切页即丢 |
+| 首页「最近添加 14 张专辑」 | `client/app.js:297` | 硬编码文案与数字 |
+| 搜索历史 | `client/app.js:1052` | 仅内存，重启即丢（未进 `settings.json`） |
 
 ### 9.2.1 假成功写操作 — 只报成功，从不落库（✅ 2026-12-07 已修）
 
@@ -257,19 +231,11 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 | 问题 | 证据 |
 |---|---|
-| 网格未虚拟化 | `client/app.js:146` `vgrid` 只按批追加、不回收；表格式已做（`OVERSCAN`），网格未做 |
+| 网格未虚拟化 | `client/app.js:157` `vgrid` 只按批追加、不回收；表格式已做（`OVERSCAN`），网格未做 |
 | 队列落盘截断 200 首 | `client/net.js:233`；「播放全部」可入队数千首 → 恢复时静默丢尾 |
 | 媒体代理整包读入内存 | `src-tauri/src/media.rs:247` `resp.bytes()` 先全量读，再截窗 → 大文件内存峰值仍线性 |
-| `probe.log` 无轮转 | `src-tauri/src/api.rs:521` 无限追加 |
-| 断线重连 / 退避重试 | 无（`client/net.js:835` 有 `ponytail` 注释自认） |
-
-### 9.5 建议处理顺序
-
-1. **9.2 假数据页** — 用户一眼能看出的空功能
-2. **9.1 死开关** — 要么接线，要么从设置里隐藏
-3. **9.4 队列截断 / 网格虚拟化** — 数据量上来会崩
-4. **9.3 托盘 + SMTC** — 桌面体验刚需
-5. **服务端写操作（第六节）** — v1 主动裁剪，需先设计幂等与回滚
+| `probe.log` 无轮转 | `src-tauri/src/api.rs:525` 无限追加 |
+| 断线重连 / 退避重试 | 无（`client/net.js:916` 有 `ponytail` 注释自认） |
 
 ---
 
