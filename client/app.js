@@ -99,7 +99,7 @@ function playbarHTML() {
     <span class="ib${store.overlay === 'player' ? ' on' : ''}" data-act="overlay" data-arg="player" title="歌词">${ic('lyrics', 18)}</span>
     <span class="ib${store.set.eq ? ' on' : ''}" data-act="eqtoggle" title="均衡器">${ic('spectrum', 18)}</span>
     <span class="ib${(store.overlay || '').includes('queue') ? ' on' : ''}" data-act="overlay" data-arg="queue" title="播放列表">${ic('queue', 18)}</span>
-    <div class="vol"><span data-act="mute" title="静音">${ic(store.mute || !store.vol ? 'mute' : 'volume', 18)}</span><div class="bar" data-seek="vol"><i style="width:${v}%"></i><b style="left:${v}%"></b></div></div>
+    <div class="vol"><span data-act="mute" title="静音">${ic(store.mute || !store.vol ? 'mute' : 'volume', 18)}</span><div class="bar" data-seek="vol"><i style="width:${v}%"></i><b style="left:${v}%"></b><span class="vtip" style="left:${v}%">${v}</span></div></div>
     <span class="ib" data-act="win" data-arg="max" title="全屏">${ic('fullscreen', 18)}</span>
   </div>`;
 }
@@ -1646,6 +1646,9 @@ document.addEventListener('mousedown', e => {
         const icon = bar.parentElement.querySelector('[data-act="mute"]');
         icon.innerHTML = ic(store.vol ? 'volume' : 'mute', 18);
         if (FN.hasTauri) FN.volumeReal(store.vol, false);
+        // 悬停气泡跟着手柄走，拖动时同步读数
+        const tip = bar.querySelector('.vtip');
+        if (tip) { tip.textContent = store.vol; tip.style.left = `${store.vol}%`; }
       } else {
         const s = songById(store.now);
         if (!s || !s.d) return;

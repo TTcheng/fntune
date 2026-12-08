@@ -90,6 +90,46 @@ test('进度数字与进度条始终同源：暂停后不会一个停在真实�
   assert.equal(info.fill, info.handle, '填充与手柄必须同一个百分比');
 });
 
+test('悬停音量条显示 0-100 的音量数值，拖动时同步', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    document.documentElement.classList.add('app');
+    store.vol = 64; store.mute = false;
+    render();
+  });
+  const tipState = () => page.evaluate(() => {
+    const t = document.querySelector('#playbar .vol .bar .vtip');
+    if (!t) return null;
+    return { opacity: getComputedStyle(t).opacity, text: t.textContent, left: parseFloat(t.style.left) };
+  });
+  const idle = await tipState();
+  assert.ok(idle, '音量条必须有 .vtip 气泡');
+  assert.equal(idle.opacity, '0', '不悬停时不显示');
+
+  const bar = page.locator('#playbar .vol .bar');
+  await bar.hover();
+  await page.waitForTimeout(200);           // 等 opacity 过渡结束
+  const shown = await tipState();
+  assert.equal(shown.opacity, '1', '悬停时必须显示');
+  assert.equal(shown.text, '64', '显示当前音量');
+  assert.ok(Math.abs(shown.left - 64) < 0.1, '气泡要跟着手柄位置');
+
+  const box = await bar.boundingBox();
+  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  const dragged = await page.evaluate(() => ({ vol: store.vol, tip: document.querySelector('#playbar .vol .bar .vtip').textContent }));
+  await browser.close();
+  assert.deepEqual(errors, [], '页面不应有异常');
+  assert.ok(Math.abs(dragged.vol - 20) <= 1, '拖到 20% 时音量应约为 20');
+  assert.equal(dragged.tip, String(dragged.vol), '拖动时气泡读数同步');
+});
+
 test('长歌名与长歌手不会盖住播放条控件', { skip }, async () => {
   const { info, errors } = await render(false);
   assert.deepEqual(errors, [], '页面不应有异常');
