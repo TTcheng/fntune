@@ -123,7 +123,7 @@ FnTune/
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
 │  ├─ vendor/             # hls.js 1.7.4（Apache-2.0，含许可声明）
-│  └─ *.test.mjs          # 自检（node --test，66 用例；部分需 Chromium）
+│  └─ *.test.mjs          # 自检（node --test，67 用例；部分需 Chromium）
 ├─ src-tauri/
 │  ├─ Cargo.toml  tauri.conf.json  build.rs
 │  ├─ capabilities/default.json
@@ -186,7 +186,7 @@ NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端（66 用例）
+node --test client/*.test.mjs       # 前端（67 用例）
 cd src-tauri && cargo test          # Rust（29 用例）
 ```
 
