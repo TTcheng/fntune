@@ -175,10 +175,11 @@
 | 项 | 原状 | 现状 |
 |---|---|---|
 | 搜索框一键清空 | 标题栏搜索框只有「图标 + 输入框 + Ctrl F」，没有任何清空入口，想清空只能全选删除 | 有内容时输入框右侧出现「×」：点一下清词、清掉上一次的结果、作废在途的搜索请求，焦点留在输入框可继续输入 |
+| 搜索框光标跳回行首 | 每次重绘都整体重建标题栏 → 搜索框里的 `input` 元素被换掉；新建的 input（用 `value` **属性**渲染）`focus()` 后光标默认落在 **0**，于是打字一停顿（防抖搜索回填结果）光标就弹回行首，在中间插入的字也会被甩到末尾；中文输入法的组字同时被打断 | 标题栏改为「内容快照」重绘（内容没变就不动 DOM），输入框元素不再被换掉；输入框的值 / 焦点态 / 清空按钮改为单独同步（`syncSearchBox`），光标位置原样保留 |
 | 文件夹左侧目录树 | 只画「根目录 + 当前目录的下一层」——一钻取到子目录整棵树就塌了，祖先节点消失、展开状态也没了 | 改为按「已加载节点缓存（`store.folderNodes`）+ 展开状态（`store.folderExpanded`）」渲染：钻取时整条祖先链留在树上，节点可单独展开/收起（`folderexp`），切走再切回来展开状态不丢 |
 | 「返回上级」 | 靠字符串截断父路径，服务端未必认得（`/shared-library/list` 给的根目录不一定是一级路径） | 改为回到树上真实存在的祖先（`folderParent`）；已在根目录时不再显示该按钮 |
 
-回归：`client/searchclear.test.mjs`、`client/foldertree.test.mjs`（各 1 个 Chromium 用例）。
+回归：`client/searchclear.test.mjs`（2 个用例：一键清空、光标停顿后不跑回行首）、`client/foldertree.test.mjs`（1 个 Chromium 用例）。
 
 ---
 
@@ -320,11 +321,11 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 |---|---|---|
 | Rust 单元测试 | `src-tauri/src/{api,oauth,media,tls,secret,store}.rs` | 29（SHA-256 向量、地址归一化、地址拒绝、路径白名单、OAuth URL 生成、OAuth code 提取、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移等） |
 | 前端纯函数测试 | `client/{net,config,lifecycle,playbar}.test.mjs` | 53（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、播放条进度同源、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2 等） |
-| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,playbar,searchclear,foldertree}.test.mjs` | 10（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；音量悬停数值与播放条溢出；**搜索框一键清空**；**文件夹左树保持层级与展开状态**） |
+| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,playbar,searchclear,foldertree}.test.mjs` | 11（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；音量悬停数值与播放条溢出；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
 
-> 前端测试运行：`node --test client/*.test.mjs`（当前 63 项全通过；浏览器用例缺 Chromium 时自动跳过）。
+> 前端测试运行：`node --test client/*.test.mjs`（当前 64 项全通过；浏览器用例缺 Chromium 时自动跳过）。
 > Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境）。
 
 ### 开发注意

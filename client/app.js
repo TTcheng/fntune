@@ -55,13 +55,52 @@ function titlebarHTML() {
   <img class="tb-icon" src="app-icon.svg" width="20" height="20" alt="" draggable="false" data-act="nav" data-arg="home" title="飞牛音乐">
   <span class="tb-title" data-tauri-drag-region>飞牛音乐</span>
   <span class="tb-server" data-act="srv" title="服务器连接">${store.online ? '<span class="dot"></span>' : '<span class="dot" style="background:#ffb454;box-shadow:0 0 0 3px rgba(255,180,84,.18)"></span>'}${esc(store.serverName || 'fnOS')} · ${esc(store.conn)}${type ? ' · ' + esc(type) : ''}</span>
-  <label class="tb-search${store.route === 'search' ? ' focus' : ''}">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" value="${esc(store.search.q)}" autocomplete="off" spellcheck="false">${store.search.q ? `<span class="tb-clear" data-act="searchclear" title="清空搜索">${ic('x', 12)}</span>` : ''}<kbd>Ctrl F</kbd></label>
+  <label class="tb-search" id="tbsearch">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" autocomplete="off" spellcheck="false"><span class="tb-clear hide" data-act="searchclear" title="清空搜索">${ic('x', 12)}</span><kbd>Ctrl F</kbd></label>
   <div class="tb-right">
     <span class="tb-btn" data-act="nav" data-arg="settings" title="设置">${ic('settings', 17)}</span>
     <span class="wc" data-act="win" data-arg="min" title="最小化">${ic('min', 14)}</span>
     <span class="wc" data-act="win" data-arg="max" title="最大化">${ic(store.max ? 'restore' : 'max', 14)}</span>
     <span class="wc close" data-act="win" data-arg="close" title="关闭">${ic('winclose', 14)}</span>
   </div>`;
+}
+
+/* 标题栏按「内容快照」重绘：内容没变就不动 DOM。
+   以前每次 render 都整体重建标题栏 → 搜索框里的 input 元素被换掉，
+   而新建的 input（用 value 属性渲染）focus() 后光标默认落在行首 ——
+   于是一停顿（防抖搜索回填结果触发重绘）光标就跳回行首，
+   中文输入法的组字也会被打断。 */
+let titlebarSnap = '';
+function renderTitlebar() {
+  const html = titlebarHTML();
+  if (html !== titlebarSnap) {
+    const act = document.activeElement;
+    const hadQ = !!(act && act.id === 'q');
+    const sel = hadQ ? [act.selectionStart, act.selectionEnd] : null;
+    titlebarSnap = html;
+    $('#titlebar').innerHTML = html;
+    const q = $('#q');
+    if (q) q.value = store.search.q;        // 属性赋值 → 光标落在末尾
+    if (hadQ) {
+      const n = $('#q');
+      if (n) {
+        n.focus();
+        const len = n.value.length;
+        try { n.setSelectionRange(Math.min(sel[0] == null ? len : sel[0], len), Math.min(sel[1] == null ? len : sel[1], len)); } catch (e) { }
+      }
+    }
+  }
+  syncSearchBox();
+}
+/* 搜索框自己的状态（值 / 焦点态 / 清空按钮）单独同步：不换元素，光标不动 */
+function syncSearchBox() {
+  const q = $('#q');
+  if (!q) return;
+  const box = q.closest('.tb-search');
+  if (box) box.classList.toggle('focus', store.route === 'search');
+  const clear = q.parentElement && q.parentElement.querySelector('.tb-clear');
+  if (clear) clear.classList.toggle('hide', !store.search.q);
+  // 正在编辑时不覆盖用户输入
+  if (document.activeElement !== q && q.value !== store.search.q) q.value = store.search.q;
 }
 function sidebarHTML() {
   const nav = list => list.map(([id, t, icon]) => {
@@ -1003,7 +1042,7 @@ function render() {
   document.documentElement.dataset.theme = store.theme;
   document.documentElement.dataset.accent = store.accent;
   $('#win').classList.toggle('bare', store.bare);
-  $('#titlebar').innerHTML = titlebarHTML();
+  renderTitlebar();
   $('#sidebar').innerHTML = sidebarHTML();
   try {
     const state = vstate[view];
@@ -1493,7 +1532,8 @@ const ACT = {
     store.search.q = '';
     ++searchToken;                    // 在途的搜索请求回来时会被丢弃
     runSearch('');                    // 内部会清掉 searchResult 并重绘
-    const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(0, 0); }
+    const q = $('#q');
+    if (q) { q.value = ''; q.focus(); q.setSelectionRange(0, 0); }
   },
   clearhist: () => { store.search.history = []; toast('搜索历史已清空'); rerender(); },
   ms: () => { store.ms = !store.ms; store.sel.clear(); rerender(); },
@@ -1731,7 +1771,7 @@ document.addEventListener('click', e => {
 
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.id === 'q') { store.search.q = t.value; store.keepFocus = true; if (store.route !== 'search') { store.route = 'search'; store.nav = 'search'; } runSearch(t.value); rerender(); const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+  if (t.id === 'q') { store.search.q = t.value; store.keepFocus = true; if (store.route !== 'search') { store.route = 'search'; store.nav = 'search'; } runSearch(t.value); rerender(); }
   else if (t.id === 'palq') { store.pal.q = t.value; store.pal.sel = 0; rerender(); }
   else if (t.dataset.login) { store.login[t.dataset.login] = t.value; }
   else if (t.dataset.modal) { store.modal[t.dataset.modal] = t.value; }
@@ -1748,7 +1788,8 @@ document.addEventListener('keydown', e => {
       go('search', {}, 'search');
     }
     store.keepFocus = true;
-    $('#q')?.focus({ preventScroll: true });
+    const q = $('#q');
+    if (q) { q.focus({ preventScroll: true }); const n = q.value.length; q.setSelectionRange(n, n); }
     return;
   }
   const typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName);
