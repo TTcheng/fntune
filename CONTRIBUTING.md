@@ -52,6 +52,28 @@ CI（GitHub Actions）会跑 Linux 前端 + Windows Rust 两组；提 PR 前请�
 - 一个 PR 只做一件事；UI 改动请附截图（明暗各一）。
 - 涉及接口的改动请在正文写明：请求路径、参数名、验证方式。参数名大小写敏感，写错时服务端会**静默**返回 `100001 unknown error`，不报错但功能不生效。
 
+## 发布
+
+版本号只有两处要改，且必须一致：`src-tauri/Cargo.toml` 的 `version` 与 `src-tauri/tauri.conf.json` 的 `version`。
+
+```bash
+# 1. 改版本号 → 2. 提交 → 3. 打 tag（tag 就是版本号，必须 v 前缀）
+git commit -am "Release 0.1.0"
+git tag v0.1.0
+git push origin main --tags
+```
+
+推上 tag 后 GitHub Actions 的 **Release** 工作流会在 Windows runner 上编译 Tauri、
+打 NSIS 安装包并发布到 Releases 页。Release 工作流会先核对 tag 与两个版本号是否一致，
+对不上直接失败。
+
+本地想跑一遍打包（需要 Windows + Visual Studio Build Tools + Rust）：
+
+```powershell
+npm ci
+npm run tauri build
+```
+
 ## 行为准则
 
 参与即表示同意 [行为准则](CODE_OF_CONDUCT.md)。

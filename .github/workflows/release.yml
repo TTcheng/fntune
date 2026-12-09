@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要发布的版本 tag，例如 v0.1.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: 构建 Windows 安装包并发布
+    runs-on: windows-latest
+    steps:
+      - name: 解析发布 tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+
+      # tag 必须和 Cargo.toml / tauri.conf.json 里的版本号对得上，
+      # 否则装出来的文件名和 Release 标题会各说各话
+      - name: 校验版本号一致
+        shell: bash
+        run: |
+          TAG='${{ steps.tag.outputs.tag }}'
+          CARGO_VER=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          CONF_VER=$(sed -n 's/.*"version": "\(.*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
+          if [ "$TAG" != "v$CARGO_VER" ] || [ "$CARGO_VER" != "$CONF_VER" ]; then
+            echo "版本不一致：tag=$TAG Cargo.toml=$CARGO_VER tauri.conf.json=$CONF_VER"
+            exit 1
+          fi
+          echo "发布版本 $TAG"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # tauri-action 用 @tauri-apps/cli 驱动 `tauri build`
+      - name: 安装依赖
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ steps.tag.outputs.tag }}
+          releaseName: 'FnTune ${{ steps.tag.outputs.tag }}'
+          releaseBody: |
+            FnTune ${{ steps.tag.outputs.tag }}（Windows x64，NSIS 安装包）
+
+            飞牛（fnOS）音乐服务的非官方桌面客户端。
+            完整改动见 [CHANGELOG.md](https://github.com/TTcheng/fntune/blob/${{ steps.tag.outputs.tag }}/CHANGELOG.md)。
+
+            安装包未做代码签名，Windows SmartScreen 可能提示未知发布者，
+            选择「更多信息 → 仍要运行」即可。
+          releaseDraft: false
+          prerelease: false
+          generateReleaseNotes: true
+          includeUpdaterJson: false
+          uploadPlainBinary: false
+          args: --target x86_64-pc-windows-msvc

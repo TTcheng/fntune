@@ -1,0 +1,18 @@
+{
+  "name": "fntune",
+  "private": true,
+  "version": "0.1.0",
+  "description": "FnTune — fnOS 音乐服务的非官方 Windows 桌面客户端（Tauri 2 + Rust）",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TTcheng/fntune.git"
+  },
+  "scripts": {
+    "tauri": "tauri",
+    "test": "node --test client/*.test.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}
