@@ -1,6 +1,6 @@
 # FnTune · fnOS 音乐桌面客户端
 
-[![CI](https://github.com/ttcheng/fntune/actions/workflows/ci.yml/badge.svg)](https://github.com/ttcheng/fntune/actions/workflows/ci.yml)
+[![CI](https://github.com/TTcheng/fntune/actions/workflows/ci.yml/badge.svg)](https://github.com/TTcheng/fntune/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2B%2011-0078D4)](https://learn.microsoft.com/microsoft-edge/webview2/)
 
@@ -85,7 +85,7 @@ Tauri 2 写的，不是 Electron：安装包 2.3 MB，打开就用。
 ## 快速开始
 
 ```powershell
-git clone https://github.com/ttcheng/fntune.git
+git clone https://github.com/TTcheng/fntune.git
 cd fntune
 .\dev.ps1            # 自动找 cargo / rustup / MSVC，跑 cargo tauri dev
 ```
