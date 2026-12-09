@@ -18,7 +18,7 @@ jobs:
     # （Playwright does not support chromium on ubuntu26.04-x64）。
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v5
         with:
@@ -41,7 +41,7 @@ jobs:
     name: Rust 测试（Windows）
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
