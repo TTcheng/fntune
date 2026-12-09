@@ -13,11 +13,14 @@ concurrency:
 jobs:
   frontend:
     name: 前端测试（Linux + Chromium）
-    runs-on: ubuntu-latest
+    # 固定 24.04：playwright-core 1.55 不认 ubuntu-26.04，
+    # 用 ubuntu-latest 会在「安装 Chromium」这步直接失败
+    # （Playwright does not support chromium on ubuntu26.04-x64）。
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
 
@@ -38,11 +41,11 @@ jobs:
     name: Rust 测试（Windows）
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
 
