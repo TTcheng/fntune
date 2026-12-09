@@ -910,21 +910,24 @@ function ctxHTML() {
   if (c.kind === 'song' && !s) return '';
   const it = (t, icon, act, arg, k, cls) => `<div class="it${cls ? ' ' + cls : ''}" data-act="${act}" data-arg="${esc(arg || '')}">${ic(icon, 16)}<span>${t}</span>${k ? `<kbd>${k}</kbd>` : ''}</div>`;
   /* 歌手可能有多个：菜单只保留一项「查看歌手」，点开第一位，
-     并在提示条里说明这首曲子有几位歌手（不新增菜单项）。 */
-  const artistArg = (s.arIds && s.arIds.length) ? s.arIds.join(',') : (s.a || '');
-  const song = () => [
-    it('播放', 'play', 'play', s.id),
-    it('下一首播放', 'queue', 'playnext', s.id),
-    it('加入播放列表', 'plus', 'queueaddsong', s.id),
-    '<div class="sep"></div>',
-    it(store.favs.has(s.id) ? '取消收藏' : '收藏', 'heart', 'fav', s.id),
-    it('添加到歌单…', 'playlist', 'addplsong', s.id),
-    '<div class="sep"></div>',
-    it('查看专辑', 'album', 'open-album', s.alId || s.al || ''),
-    it('查看歌手', 'artist', 'open-artist', artistArg),
-    it('歌曲信息', 'info', 'info', s.id),
-    it('复制文件名', 'file', 'copyfile', s.id)
-  ];
+     并在提示条里说明这首曲子有几位歌手（不新增菜单项）。
+     注意 artistArg 只能在 song() 里算 —— 用户 / 专辑 / 歌手菜单没有歌曲（s 为 null）。 */
+  const song = () => {
+    const artistArg = (s.arIds && s.arIds.length) ? s.arIds.join(',') : (s.a || '');
+    return [
+      it('播放', 'play', 'play', s.id),
+      it('下一首播放', 'queue', 'playnext', s.id),
+      it('加入播放列表', 'plus', 'queueaddsong', s.id),
+      '<div class="sep"></div>',
+      it(store.favs.has(s.id) ? '取消收藏' : '收藏', 'heart', 'fav', s.id),
+      it('添加到歌单…', 'playlist', 'addplsong', s.id),
+      '<div class="sep"></div>',
+      it('查看专辑', 'album', 'open-album', s.alId || s.al || ''),
+      it('查看歌手', 'artist', 'open-artist', artistArg),
+      it('歌曲信息', 'info', 'info', s.id),
+      it('复制文件名', 'file', 'copyfile', s.id)
+    ];
+  };
   const body = c.kind === 'song' ? song() : c.kind === 'album' ? [it('播放全部', 'play', 'playall', c.id), it('加入播放列表', 'queue', 'queueadd', c.id), it('收藏专辑', 'heart', 'favalbum', c.id), it('添加到歌单…', 'playlist', 'addpl', c.id), '<div class="sep"></div>', it('查看歌手', 'artist', 'open-artist', (ALBUMS.find(a => a.id === c.id) || {}).a || ''), it('专辑信息', 'info', 'info', c.id)]
     : c.kind === 'artist' ? [it('播放全部', 'play', 'playall', 'artist:' + c.id), it('关注', 'plus', 'follow', (ARTISTS.find(a => a.name === c.id) || {}).id || 'ar1')]
     : c.kind === 'playlist' ? [it('播放全部', 'play', 'playall', 'pl:' + c.id), it('加入播放列表', 'queue', 'queueadd', 'pl:' + c.id), it('重命名', 'edit', 'renamepl', c.id), it('删除歌单', 'trash', 'delpl', c.id)]
