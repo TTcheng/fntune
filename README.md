@@ -4,9 +4,9 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2B%2011-0078D4)](https://learn.microsoft.com/microsoft-edge/webview2/)
 
-<img src="docs/demo.gif" width="880" alt="FnTune 演示：曲库浏览、更多菜单、搜索、沉浸播放页">
+<a href="docs/demo.webm"><img src="docs/demo.gif" width="880" alt="FnTune 演示：曲库浏览、更多菜单、搜索、沉浸播放页"></a>
 
-<p align="center"><sub>15 秒演示 · <a href="docs/demo.webm">webm 高清版</a>（素材取自原型 mock 数据）</sub></p>
+<p align="center"><sub>8 秒演示 · 点图看 <a href="docs/demo.webm">webm 高清版</a>（1280×800 · 25fps；素材取自原型 mock 数据）</sub></p>
 
 **界面好看、手感顺的 NAS 音乐客户端。**
 连接你自己的 fnOS 音乐服务 —— 没有云端、没有订阅，曲库、封面、歌词都留在你自己的机器上。

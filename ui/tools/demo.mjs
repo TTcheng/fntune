@@ -58,9 +58,11 @@ rmSync(tmp, { recursive: true, force: true });
 console.log('已生成', webm);
 
 try {
+  // 880 宽 = README 的显示宽度（1:1，不再二次缩放）；dither=none 保住文字边缘，
+  // 抖动噪点比省下的调色板更刺眼（实测 PSNR 37dB，bayer 抖动只有 33dB）。
   execFileSync('ffmpeg', [
     '-y', '-i', webm,
-    '-vf', 'fps=12,scale=880:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3',
+    '-vf', 'fps=15,scale=880:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=256:stats_mode=full[p];[b][p]paletteuse=dither=none',
     '-loop', '0', gif
   ], { stdio: 'inherit' });
   console.log('已生成', gif);
