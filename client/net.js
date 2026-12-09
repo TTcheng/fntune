@@ -123,6 +123,85 @@ const FN = (() => {
   }
   function humanSize(n) { if (!n && n !== 0) return ''; const u = ['B', 'KB', 'MB', 'GB']; let i = 0, v = n; while (v >= 1024 && i < 3) { v /= 1024; i++; } return (i ? v.toFixed(1) : v) + ' ' + u[i]; }
 
+  /* 容器后缀：服务端 audioSpec.format / codec → 实际文件后缀。
+     只覆盖能确定的容器；DSD 等拿不准的宁可不给后缀，也不编一个错的。 */
+  const CONTAINER_EXT = {
+    flac: 'flac', mp3: 'mp3', m4a: 'm4a', aac: 'aac', wav: 'wav', wave: 'wav',
+    ogg: 'ogg', oga: 'ogg', opus: 'opus', ape: 'ape', alac: 'alac', aiff: 'aiff', wv: 'wv'
+  };
+  /* 文件名：服务端给了 audioSpec.path 就用它的真实文件名（去掉目录）；
+     没给就用「标题 + 容器后缀」推导。 */
+  function fileNameOf(track) {
+    if (!track) return '';
+    const spec = track.spec || {};
+    const p = spec.path || track.path;
+    if (p) {
+      const base = String(p).split(/[\\/]/).filter(Boolean).pop();
+      if (base) return base;
+    }
+    const fmt = String(spec.format || spec.codec || track.fmt || '').toLowerCase();
+    const ext = CONTAINER_EXT[fmt];
+    const title = track.t || '';
+    return ext ? `${title}.${ext}` : title;
+  }
+  /* 时间戳 → 本地时间。服务端可能是秒 / 毫秒 / ISO 字符串，都试一遍。 */
+  function fmtTime(v) {
+    if (v === undefined || v === null || v === '') return '';
+    const d = typeof v === 'number'
+      ? new Date(v < 1e12 ? v * 1000 : v)
+      : new Date(v);
+    return isNaN(d.getTime()) ? String(v) : d.toLocaleString('zh-CN');
+  }
+  /* 歌曲信息行：全部来自服务端真实字段，没有的就不写这一行（不编造路径）。 */
+  function trackInfoRows(t) {
+    if (!t) return [];
+    const spec = t.spec || {};
+    const rows = [];
+    const add = (k, v) => { if (v !== undefined && v !== null && v !== '') rows.push([k, String(v)]); };
+    add('歌曲', t.t);
+    add('歌手', t.a);
+    add('专辑', t.al);
+    add('时长', mmss(t.d || 0));
+    add('格式', t.fmt);
+    add('音质', t.q);
+    add('大小', t.size);
+    if (spec.sampleRate) add('采样率', (spec.sampleRate / 1000).toFixed(spec.sampleRate % 1000 ? 1 : 0) + ' kHz');
+    if (spec.bitDepth) add('位深', spec.bitDepth + ' bit');
+    if (spec.bitrate) add('码率', fmtBitrate(spec.bitrate));
+    add('文件名', fileNameOf(t));
+    if (spec.path) add('文件路径', spec.path);
+    add('GUID', t.guid);
+    if (t.createdAt) add('入库时间', fmtTime(t.createdAt));
+    return rows;
+  }
+  /* 剪贴板：先走同步 execCommand（仍在用户手势里，WebView2/Chromium 都可用），
+     失败再退回标准异步 API。两步都在同一个用户手势触发链上。 */
+  async function copyText(text) {
+    const s = String(text === undefined || text === null ? '' : text);
+    if (!s) return false;
+    try {
+      if (typeof document !== 'undefined' && document.createElement) {
+        const ta = document.createElement('textarea');
+        ta.value = s;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, s.length);
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) return true;
+      }
+    } catch (e) { /* 落到异步 API */ }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(s);
+        return true;
+      }
+    } catch (e) { /* 剪贴板不可用 */ }
+    return false;
+  }
+
   /* 服务端对象 → 原型 mock 形状（视图层零改动） */
   function mapTrack(t) {
     const spec = t.audioSpec || {};
@@ -1025,6 +1104,7 @@ const FN = (() => {
     mediaUrl, coverUrl, coverHTML, playReal, pauseReal, seekReal, volumeReal, tickReal,
     favToggle, favToggleMany, favToggleManyOff, boot, playable, fillLogin, restorePlayback, reportErr, playbackState, savePlayback, loadPlayback, scheduleSave,
     loadSettings, saveSettings, invalidate, addSongs,
+    copyText, fileNameOf, trackInfoRows, fmtTime,
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
   oauthStart, oauthExchange, testTranscodePlay, playlistPreviews,
   updateMediaSession, bindMediaSessionActions,

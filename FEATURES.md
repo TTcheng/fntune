@@ -156,6 +156,30 @@
 
 各项的代码证据见[第九节](#九假实现与死开关清单2026-12-07-源码复核)。
 
+### 第五批 — 歌曲「更多」菜单做实（2026-12-09，已完成）
+
+范围只限**修好**已有的 9 项菜单，不新增条目、不覆盖多选（批量）场景。逐项现状见[9.5](#95-歌曲更多菜单的假实现2026-12-09-已修)。
+
+| 项 | 结果 |
+|---|---|
+| 提示条局部重绘 | ✅ `toast()` 立刻出提示（原来只写状态不重绘，等于没有反馈） |
+| 真实剪贴板 | ✅ `FN.copyText()`：`execCommand('copy')` 同步执行（在用户手势内），失败再退 `navigator.clipboard` |
+| 九项逐项做真 | ✅ 播放 / 下一首播放 / 加入播放列表 / 收藏 / 添加到歌单 / 查看专辑 / 查看歌手 / 歌曲信息 / 复制文件名 |
+| 菜单锚点定位 | ✅ 贴着被点的「更多」按钮弹出（原来写死 `760, 220`） |
+| 回归测试 | ✅ `client/ctxmenu.test.mjs`（Chromium 3 例）+ `client/net.test.mjs` 新增 6 例 |
+
+> 本批**未改动 Rust 侧**，不需要新增 crates 依赖；真实数据路径依赖 `mapTrack` 已保留的 `alId` / `arIds` / `spec`（`audioSpec`），没有新增服务端端点。
+
+### 第六批 — 交互修补：搜索框清空 / 文件夹目录树（2026-12-09，已完成）
+
+| 项 | 原状 | 现状 |
+|---|---|---|
+| 搜索框一键清空 | 标题栏搜索框只有「图标 + 输入框 + Ctrl F」，没有任何清空入口，想清空只能全选删除 | 有内容时输入框右侧出现「×」：点一下清词、清掉上一次的结果、作废在途的搜索请求，焦点留在输入框可继续输入 |
+| 文件夹左侧目录树 | 只画「根目录 + 当前目录的下一层」——一钻取到子目录整棵树就塌了，祖先节点消失、展开状态也没了 | 改为按「已加载节点缓存（`store.folderNodes`）+ 展开状态（`store.folderExpanded`）」渲染：钻取时整条祖先链留在树上，节点可单独展开/收起（`folderexp`），切走再切回来展开状态不丢 |
+| 「返回上级」 | 靠字符串截断父路径，服务端未必认得（`/shared-library/list` 给的根目录不一定是一级路径） | 改为回到树上真实存在的祖先（`folderParent`）；已在根目录时不再显示该按钮 |
+
+回归：`client/searchclear.test.mjs`、`client/foldertree.test.mjs`（各 1 个 Chromium 用例）。
+
 ---
 
 ## 九、假实现与死开关清单（2026-12-07 源码复核）
@@ -180,7 +204,7 @@
 | 服务器「转码上限」 | `client/app.js:699` | `store.set.bitrate` 无读取方（同上，转码写死 256） |
 | 服务器「缓存目录 / 清理」 | `client/app.js:700` | 纯 `toast` 假反馈 |
 | 检查更新 | `client/app.js:633` | 纯 `toast` |
-| 「复制文件名」 | `client/app.js:816` | 纯 `toast` |
+| 「复制文件名」 | `client/app.js:816` | ✅ **2026-12-09 已修**：原是纯 `toast`（弹一句「已复制 xxx.flac」就完事，后缀还写死 `.flac`）。现在走 `FN.copyText()`（`document.execCommand('copy')` 同步执行、失败再退 `navigator.clipboard`），文件名取服务端 `audioSpec.path` 的真实文件名，取不到才用「标题 + 容器后缀」推导 |
 | 用户「权限」按钮 | `client/app.js:679` | 纯 `toast` |
 
 ### 9.2 假数据页 — 页面能渲染，但不是真实数据
@@ -237,6 +261,29 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 | `probe.log` 无轮转 | `src-tauri/src/api.rs:525` 无限追加 |
 | 断线重连 / 退避重试 | 无（`client/net.js:918` 有 `ponytail` 注释自认） |
 
+### 9.5 歌曲「更多」菜单的假实现（✅ 2026-12-09 已修）
+
+歌曲行上的「更多」菜单共 9 项，此前只有 3 项是真的，其余是假实现或静默失效：
+
+| 菜单项 | 原状 | 现状 |
+|---|---|---|
+| 播放 | ✅ 已是真 | 不变 |
+| 下一首播放 | 改了队列但**不重绘**（提示条不出现、抽屉不刷新），且不落盘 | 重绘 + `FN.scheduleSave()` 落盘；当前曲目被点时如实提示「该曲目正在播放」 |
+| 加入播放列表 | 同上，只改内存不重绘 | 重绘 + 落盘；已在队列里时说「已在播放列表中」 |
+| 收藏 | 文案恒为「收藏」，无成功反馈 | 文案随状态切「收藏 / 取消收藏」，成功/失败都有提示（失败由 `FN.favToggle` 回滚并提示） |
+| 添加到歌单… | **整个弹窗崩掉**：`modalHTML` 把所有分支写在一个对象字面量里一次性求值，`addpl` 这种没有 `rows` 的弹窗也会跑 `m.rows.map` → TypeError，弹窗根本弹不出来 | 改为按类型惰性求值（`switch`），弹窗可开，选中歌单后真的写入 |
+| 查看专辑 | 传的是专辑**名**，而 `openalbum` 按 id/名在专辑列表里找 → 真实数据下多半打不开；找不到时**静默无反应** | 传服务端专辑 guid（`mapTrack` 保留的 `alId`），列表里没有就直接开页并拉详情；找不到时提示「未找到专辑」 |
+| 查看歌手 | 传的是拼好的 `A / B` 名字，`ARTISTS.find(x => x.name === a)` 匹配不到就**静默无反应** | 传歌手 guid（`arIds`），按 guid/名字两路解析；多歌手曲目打开第一位并提示「这首歌曲有 N 位歌手」 |
+| 歌曲信息 | 文件路径是编造的 `/nas/music/${歌手}/${标题}.${格式}` | 只写服务端真实字段（`FN.trackInfoRows`）：文件名取 `audioSpec.path`、路径 / 采样率 / 位深 / 码率 / GUID / 入库时间，没有的字段**不写这一行** |
+| 复制文件名 | 纯 `toast` 假反馈，后缀写死 `.flac` | 真写系统剪贴板（`FN.copyText`），成功/失败都有提示 |
+
+顺带修掉两个连带问题：
+
+- **提示条不渲染**：`toast()` 只写 `store.toast`、不重绘 → 提示条要等下一次 `render()` 才出现，而「加入播放列表」这类动作根本不重绘，等于没有反馈。改成局部重绘提示条节点（不整页 rerender，不打断滚动与输入）。
+- **菜单位置写死**：`ACT.more` 固定 `x: 760, y: 220`，点哪一行的「更多」都从同一处弹出。改成记录被点按钮相对窗口的坐标，菜单渲染出来后按实际宽度右对齐、贴着按钮下方弹出。
+
+回归：`client/ctxmenu.test.mjs`（Chromium，3 个用例，覆盖九项菜单的存在性、锚点定位与逐项真实效果）+ `client/net.test.mjs` 新增 6 个纯函数用例（文件名推导 / 信息行 / 剪贴板）。
+
 ---
 
 ## 十、服务端接口备忘（逆向实测）
@@ -272,12 +319,12 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 | 测试 | 位置 | 数量 |
 |---|---|---|
 | Rust 单元测试 | `src-tauri/src/{api,oauth,media,tls,secret,store}.rs` | 29（SHA-256 向量、地址归一化、地址拒绝、路径白名单、OAuth URL 生成、OAuth code 提取、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移等） |
-| 前端纯函数测试 | `client/{net,config,lifecycle,playbar}.test.mjs` | 47（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、播放条进度同源、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**等） |
-| 浏览器回归（需 Chromium） | `client/{scroll,csp}.test.mjs` | 4（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦） |
+| 前端纯函数测试 | `client/{net,config,lifecycle,playbar}.test.mjs` | 53（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、播放条进度同源、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2 等） |
+| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,playbar,searchclear,foldertree}.test.mjs` | 10（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；音量悬停数值与播放条溢出；**搜索框一键清空**；**文件夹左树保持层级与展开状态**） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
 
-> 前端测试运行：`node --test client/*.test.mjs`（当前 51 项全通过；浏览器用例缺 Chromium 时自动跳过）。
+> 前端测试运行：`node --test client/*.test.mjs`（当前 63 项全通过；浏览器用例缺 Chromium 时自动跳过）。
 > Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境）。
 
 ### 开发注意

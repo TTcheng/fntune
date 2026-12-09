@@ -25,6 +25,28 @@ const fn = new Function('window', 'document', 'PALS', 'hash', src + '\n;return F
 );
 const { parseAddress, connectionType, classifyResolvedIps, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum, mediaUrl, coverUrl } = fn;
 
+/* 歌曲信息 / 文件名 / 剪贴板这几组要真实 DOM 与 mmss，另起一个沙箱 */
+const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+let copiedValue = null;
+const fakeDoc = {
+  el: null,
+  createElement() {
+    const el = { value: '', style: { cssText: '' }, setAttribute() { }, select() { }, setSelectionRange() { } };
+    this.el = el;
+    return el;
+  },
+  body: { appendChild() { }, removeChild() { } },
+  execCommand(cmd) { if (cmd === 'copy' && fakeDoc.el) copiedValue = fakeDoc.el.value; return true; }
+};
+const fn2 = new Function('window', 'document', 'PALS', 'hash', 'mmss', src + '\n;return FN;')(
+  { __TAURI__: null, addEventListener: () => { } },
+  fakeDoc,
+  PALS_STUB,
+  () => 0,
+  mmss
+);
+const { fileNameOf, trackInfoRows, copyText } = fn2;
+
 test('parseAddress: 合法输入', () => {
   assert.deepEqual({ ...parseAddress('192.0.2.10:5666'), base: 'https://192.0.2.10:5667' }, { ok: true, host: '192.0.2.10', port: 5666, apiPort: 5667, scheme: '', base: 'https://192.0.2.10:5667' });
   assert.equal(parseAddress('nas.local:5667').base, 'https://nas.local:5667');
@@ -125,6 +147,66 @@ test('parseLRC: 时间戳与文本', () => {
   assert.equal(out[1][1], '别哭我亲爱的人');
   assert.ok(Math.abs(out[2][0] - 65.5) < 0.001);
   assert.equal(out[2][1], '第二行');
+});
+
+/* ============ 歌曲「更多」菜单用到的三个纯函数 ============ */
+test('fileNameOf: 优先取服务端 audioSpec.path 的真实文件名', () => {
+  assert.equal(fileNameOf({ t: '潮汐之间', spec: { path: '/nas/music/林深见鹿/潮汐之间.flac' } }), '潮汐之间.flac');
+  assert.equal(fileNameOf({ t: 'x', spec: { path: 'D:\\Music\\专辑\\01 夜航船.flac' } }), '01 夜航船.flac');
+  assert.equal(fileNameOf({ t: 'x', path: '/nas/a/b.m4a' }), 'b.m4a');
+});
+
+test('fileNameOf: 没有路径就用标题 + 容器后缀；拿不准容器就不给后缀', () => {
+  assert.equal(fileNameOf({ t: '潮汐之间', fmt: 'FLAC' }), '潮汐之间.flac');
+  assert.equal(fileNameOf({ t: '纸飞机', fmt: 'M4A' }), '纸飞机.m4a');
+  assert.equal(fileNameOf({ t: '夜航船', fmt: 'DSD' }), '夜航船');
+  assert.equal(fileNameOf({ t: '夜航船', spec: { codec: 'flac' } }), '夜航船.flac');
+  assert.equal(fileNameOf(null), '');
+});
+
+test('trackInfoRows: 只写真实字段，不编造 /nas/music/… 路径', () => {
+  const rows = trackInfoRows({
+    id: 'g1', guid: 'g1', t: '潮汐之间', a: '林深见鹿', al: '潮汐之间',
+    d: 244, fmt: 'FLAC', q: '24bit/96kHz', size: '48.2 MB',
+    spec: { path: '/nas/music/潮汐之间.flac', sampleRate: 96000, bitDepth: 24, bitrate: 1659000 }
+  });
+  const map = Object.fromEntries(rows);
+  assert.equal(map['歌曲'], '潮汐之间');
+  assert.equal(map['歌手'], '林深见鹿');
+  assert.equal(map['专辑'], '潮汐之间');
+  assert.equal(map['时长'], '4:04');
+  assert.equal(map['格式'], 'FLAC');
+  assert.equal(map['音质'], '24bit/96kHz');
+  assert.equal(map['大小'], '48.2 MB');
+  assert.equal(map['采样率'], '96 kHz');
+  assert.equal(map['位深'], '24 bit');
+  assert.equal(map['码率'], '1.7 Mbps');
+  assert.equal(map['文件名'], '潮汐之间.flac');
+  assert.equal(map['文件路径'], '/nas/music/潮汐之间.flac');
+  assert.equal(map['GUID'], 'g1');
+  // 关键：不能出现「歌手/标题」拼出来的假路径
+  assert.ok(!rows.some(r => String(r[1]).includes('/nas/music/林深见鹿/')), JSON.stringify(rows));
+});
+
+test('trackInfoRows: 服务端没给的字段就不写这一行', () => {
+  const labels = trackInfoRows({ t: 'x', a: 'y', d: 0, fmt: 'MP3' }).map(r => r[0]);
+  for (const gone of ['文件路径', '采样率', '位深', '码率', 'GUID', '入库时间']) {
+    assert.ok(!labels.includes(gone), `不该出现「${gone}」：${labels.join(',')}`);
+  }
+  assert.ok(labels.includes('文件名'));
+});
+
+test('copyText: 真的把内容写进剪贴板（execCommand 路径）', async () => {
+  copiedValue = null;
+  assert.equal(await copyText('潮汐之间.flac'), true);
+  assert.equal(copiedValue, '潮汐之间.flac');
+});
+
+test('copyText: 空内容不复制', async () => {
+  copiedValue = null;
+  assert.equal(await copyText(''), false);
+  assert.equal(await copyText(null), false);
+  assert.equal(copiedValue, null);
 });
 
 test('parseLRC: 多时间戳与无时间戳行', () => {

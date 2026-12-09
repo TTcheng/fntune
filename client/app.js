@@ -36,6 +36,9 @@ const store = {
   libDirs: null, libDirCur: '', libDirSubs: [],
   // 文件夹页：服务端 folder-view 的真实目录树
   libRoots: null, folderPath: '', folderTree: null,
+  // 左侧目录树：已加载节点的缓存（path → {name, folders}）+ 展开状态，
+  // 钻取子目录时祖先链留在树上，切页回来也不塌
+  folderNodes: {}, folderExpanded: new Set(),
   login: { addr: '', user: '', pass: '', mode: 'music' },
   users: USERS.map(u => ({ n: u[0], r: u[1], t: u[2], on: u[0] === 'demo' }))
 };
@@ -52,7 +55,7 @@ function titlebarHTML() {
   <img class="tb-icon" src="app-icon.svg" width="20" height="20" alt="" draggable="false" data-act="nav" data-arg="home" title="飞牛音乐">
   <span class="tb-title" data-tauri-drag-region>飞牛音乐</span>
   <span class="tb-server" data-act="srv" title="服务器连接">${store.online ? '<span class="dot"></span>' : '<span class="dot" style="background:#ffb454;box-shadow:0 0 0 3px rgba(255,180,84,.18)"></span>'}${esc(store.serverName || 'fnOS')} · ${esc(store.conn)}${type ? ' · ' + esc(type) : ''}</span>
-  <label class="tb-search${store.route === 'search' ? ' focus' : ''}">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" value="${esc(store.search.q)}" autocomplete="off" spellcheck="false"><kbd>Ctrl F</kbd></label>
+  <label class="tb-search${store.route === 'search' ? ' focus' : ''}">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" value="${esc(store.search.q)}" autocomplete="off" spellcheck="false">${store.search.q ? `<span class="tb-clear" data-act="searchclear" title="清空搜索">${ic('x', 12)}</span>` : ''}<kbd>Ctrl F</kbd></label>
   <div class="tb-right">
     <span class="tb-btn" data-act="nav" data-arg="settings" title="设置">${ic('settings', 17)}</span>
     <span class="wc" data-act="win" data-arg="min" title="最小化">${ic('min', 14)}</span>
@@ -336,7 +339,9 @@ VIEWS.albums = () => {
 
 VIEWS.album = () => {
   const d = store.details['album:' + store.params.id];
-  const a = (d && d.album) || ALBUMS.find(x => x.id === store.params.id) || ALBUMS[0];
+  // 详情没到、专辑列表里也没有这张（服务端 guid 不在已加载列表里）→ 用占位，
+  // 别拿 ALBUMS[0] 顶替（那会把用户带到别的专辑）
+  const a = (d && d.album) || ALBUMS.find(x => x.id === store.params.id) || { id: store.params.id, t: '加载中…', a: '', y: '', n: 0, fmt: '', q: '', pal: PALS[0], coverId: null };
   // 真实数据下详情到达前不显示 mock 曲目
   const tracks = (d && d.tracks) || [];
   // 服务端收藏是曲目级的（官方客户端的专辑页也没有「收藏专辑」按钮），这里的红心表示
@@ -371,7 +376,7 @@ VIEWS.artists = () => {
 
 VIEWS.artist = () => {
   const d = store.details['artist:' + store.params.id];
-  const ar = (d && d.artist) || ARTISTS.find(x => x.name === store.params.name || x.id === store.params.id) || ARTISTS[0];
+  const ar = (d && d.artist) || ARTISTS.find(x => x.name === store.params.name || x.id === store.params.id) || { id: store.params.id, name: store.params.name || '加载中…', albums: 0, songs: 0, pal: PALS[0], coverId: null, bio: '' };
   const songs = (d && d.tracks && d.tracks.length) ? d.tracks : allSongs().filter(s => s.a === ar.name).slice(0, 10);
   const albums = (d && d.albums && d.albums.length) ? d.albums : ALBUMS.filter(a => a.a === ar.name);
   const tab = store.params.tab || '歌曲', following = store.follow.has(ar.id);
@@ -427,29 +432,80 @@ VIEWS.genre = () => {
 </div>`;
 };
 
+/* ============ 文件夹页左侧目录树 ============
+   以前这里只画「根目录 + 当前目录的下一层」：一钻取到子目录整棵树就被压塌 ——
+   祖先节点消失、展开状态也没了。现在按「已加载节点的缓存」渲染：
+   访问过的目录留在 store.folderNodes 里，展开状态存在 store.folderExpanded。 */
+function folderNodeCache(path, data) {
+  const p = String(path || '');
+  if (!p || !data) return null;
+  store.folderNodes[p] = { name: data.name || p.split('/').pop() || p, path: p, folders: data.folders || [] };
+  return store.folderNodes[p];
+}
+/* 把一条路径上的祖先全部标成「展开」，当前目录才露得出来 */
+function expandAncestors(path) {
+  const parts = String(path || '').split('/').filter(Boolean);
+  let acc = '';
+  for (const p of parts) { acc += '/' + p; store.folderExpanded.add(acc); }
+}
+/* 单个树节点：子节点来自缓存；还没加载过就先给一个箭头（点开才去拉） */
+function treeNodeHTML(node, depth) {
+  const path = node.path;
+  const cached = store.folderNodes[path];
+  const expanded = store.folderExpanded.has(path);
+  const isLeaf = cached && !(cached.folders || []).length;
+  const twisty = isLeaf
+    ? '<span class="tr-tw"></span>'
+    : `<span class="tr-tw" data-act="folderexp" data-arg="${esc(path)}" title="${expanded ? '收起' : '展开'}">${expanded ? ic('down', 12) : ic('right', 12)}</span>`;
+  const on = path === store.folderPath;
+  const cnt = node.itemCount != null ? `<b class="num">${node.itemCount}</b>` : '';
+  return `<div class="tr-node${on ? ' on' : ''}" style="padding-left:${8 + depth * 16}px" data-act="folderopen" data-arg="${esc(path)}" title="${esc(path)}">${twisty}${ic('folder', 16)}<span>${esc(node.name)}</span>${cnt}</div>`
+    + (expanded && cached ? treeChildrenHTML(path, depth + 1) : '');
+}
+/* 当前目录的上一级：优先取树上真实存在的祖先 —— 字符串截断出来的父目录
+   服务端未必认（/shared-library/list 给的根目录不一定是一级路径）。 */
+function folderParent(path) {
+  const p = String(path || '');
+  if (!p) return '';
+  if ((store.libRoots || []).some(r => r.path === p)) return '';   // 已经在根目录
+  const parts = p.split('/').filter(Boolean);
+  let acc = '', target = '';
+  for (const part of parts.slice(0, -1)) {
+    acc += '/' + part;
+    if (store.folderNodes[acc] || (store.libRoots || []).some(r => r.path === acc)) target = acc;
+  }
+  if (target) return target;
+  const i = p.lastIndexOf('/');
+  return i > 0 ? p.slice(0, i) : '';
+}
+function treeChildrenHTML(path, depth) {
+  const cached = store.folderNodes[path];
+  if (!cached) return '';
+  return (cached.folders || []).map(f => treeNodeHTML({ name: f.name, path: f.path, itemCount: f.itemCount }, depth)).join('');
+}
+
 VIEWS.folders = () => {
   // 文件夹页用服务端 folder-view 的真实目录树（GET /folder-view/list?parentPath=…）。
   // store.folderTree = { path, name, folders:[{name,path,itemCount}], tracks:[曲目] }
   const tree = store.folderTree;
   const path = store.folderPath || '';
-  const folders = (tree && tree.folders) || [];
   const rows = (tree && tree.tracks) || [];
   const roots = store.libRoots || [];
   const crumbs = path ? path.split('/').filter(Boolean) : [];
+  const parent = folderParent(path);
   return `
 <div class="page split" style="flex-direction:row;gap:24px">
   <div style="width:236px;flex:none;display:flex;flex-direction:column;min-height:0">
     <div class="page-head" style="margin-bottom:10px"><div><h1 style="font-size:20px;line-height:28px">文件夹</h1><p>${roots.length ? roots.length + ' 个音乐库目录' : '未加载'}</p></div></div>
     <div class="pbody sub" style="flex:1;min-height:0">
     <div class="tree">
-      ${roots.map(r => `<div class="tr-node${r.path === path ? ' on' : ''}" data-act="folderopen" data-arg="${esc(r.path)}" title="${esc(r.path)}">${ic('folder', 16)}<span>${esc(r.name || r.path.split('/').pop())}</span></div>`).join('')}
-      ${folders.map(f => `<div class="tr-node${f.path === path ? ' on' : ''}" style="padding-left:26px" data-act="folderopen" data-arg="${esc(f.path)}" title="${esc(f.path)}">${ic('folder', 16)}<span>${esc(f.name)}</span><b class="num">${f.itemCount ?? ''}</b></div>`).join('')}
+      ${roots.map(r => treeNodeHTML({ name: r.name || r.path.split('/').pop() || r.path, path: r.path, itemCount: r.itemCount }, 0)).join('')}
     </div>
     </div>
   </div>
   <div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
     <div class="page-head"><div><h1 style="font-size:20px;line-height:28px">${esc((tree && tree.name) || (crumbs.length ? crumbs[crumbs.length - 1] : '文件夹'))}</h1><p>${esc(path || '根目录')}</p></div>
-      ${headActions(path ? btn('返回上级', 'left', 'sm', 'folderup') : '', btn('播放全部', 'play', 'primary', 'playall', 'foldercur'))}</div>
+      ${headActions(parent ? btn('返回上级', 'left', 'sm', 'folderup') : '', btn('播放全部', 'play', 'primary', 'playall', 'foldercur'))}</div>
     <div class="pbody" style="flex:1;min-height:0">${rows.length ? vtable(rows, { cover: true, size: true, markNow: true }, 'folders') : (path ? '<div class="empty">该目录下没有曲目</div>' : '<div class="empty">选择一个目录</div>')}</div>
   </div>
 </div>`;
@@ -812,9 +868,25 @@ function paletteHTML() {
 function ctxHTML() {
   const c = store.ctx; if (!c) return '';
   const s = c.song ? songById(c.song) : null;
+  if (c.kind === 'song' && !s) return '';
   const it = (t, icon, act, arg, k, cls) => `<div class="it${cls ? ' ' + cls : ''}" data-act="${act}" data-arg="${esc(arg || '')}">${ic(icon, 16)}<span>${t}</span>${k ? `<kbd>${k}</kbd>` : ''}</div>`;
-  const song = () => [it('播放', 'play', 'play', s.id), it('下一首播放', 'queue', 'playnext', s.id), it('加入播放列表', 'plus', 'queueaddsong', s.id), '<div class="sep"></div>', it('收藏', 'heart', 'fav', s.id), it('添加到歌单…', 'playlist', 'addplsong', s.id), '<div class="sep"></div>', it('查看专辑', 'album', 'open-album', s.al), it('查看歌手', 'artist', 'open-artist', s.a), it('歌曲信息', 'info', 'info', s.id), it('复制文件名', 'file', 'toast', '已复制 ' + s.t + '.flac')];
-  const body = c.kind === 'song' ? song() : c.kind === 'album' ? [it('播放全部', 'play', 'playall', c.id), it('加入播放列表', 'queue', 'queueadd', c.id), it('收藏专辑', 'heart', 'fav', c.id), it('添加到歌单…', 'playlist', 'addpl', c.id), '<div class="sep"></div>', it('查看歌手', 'artist', 'open-artist', (ALBUMS.find(a => a.id === c.id) || {}).a || ''), it('专辑信息', 'info', 'info', c.id)]
+  /* 歌手可能有多个：菜单只保留一项「查看歌手」，点开第一位，
+     并在提示条里说明这首曲子有几位歌手（不新增菜单项）。 */
+  const artistArg = (s.arIds && s.arIds.length) ? s.arIds.join(',') : (s.a || '');
+  const song = () => [
+    it('播放', 'play', 'play', s.id),
+    it('下一首播放', 'queue', 'playnext', s.id),
+    it('加入播放列表', 'plus', 'queueaddsong', s.id),
+    '<div class="sep"></div>',
+    it(store.favs.has(s.id) ? '取消收藏' : '收藏', 'heart', 'fav', s.id),
+    it('添加到歌单…', 'playlist', 'addplsong', s.id),
+    '<div class="sep"></div>',
+    it('查看专辑', 'album', 'open-album', s.alId || s.al || ''),
+    it('查看歌手', 'artist', 'open-artist', artistArg),
+    it('歌曲信息', 'info', 'info', s.id),
+    it('复制文件名', 'file', 'copyfile', s.id)
+  ];
+  const body = c.kind === 'song' ? song() : c.kind === 'album' ? [it('播放全部', 'play', 'playall', c.id), it('加入播放列表', 'queue', 'queueadd', c.id), it('收藏专辑', 'heart', 'favalbum', c.id), it('添加到歌单…', 'playlist', 'addpl', c.id), '<div class="sep"></div>', it('查看歌手', 'artist', 'open-artist', (ALBUMS.find(a => a.id === c.id) || {}).a || ''), it('专辑信息', 'info', 'info', c.id)]
     : c.kind === 'artist' ? [it('播放全部', 'play', 'playall', 'artist:' + c.id), it('关注', 'plus', 'follow', (ARTISTS.find(a => a.name === c.id) || {}).id || 'ar1')]
     : c.kind === 'playlist' ? [it('播放全部', 'play', 'playall', 'pl:' + c.id), it('加入播放列表', 'queue', 'queueadd', 'pl:' + c.id), it('重命名', 'edit', 'renamepl', c.id), it('删除歌单', 'trash', 'delpl', c.id)]
     : c.kind === 'user' ? [it('切换账号', 'user', 'login'), it('账号设置', 'settings', 'nav', 'settings'), it('退出登录', 'lock', 'logout')]
@@ -830,6 +902,10 @@ function positionContextMenu(menu, win) {
     const frame = win.getBoundingClientRect();
     x = anchor.left - frame.left - win.clientLeft;
     y = anchor.top - frame.top - win.clientTop - menu.offsetHeight - 8;
+  } else if (c.anchor) {
+    // 「更多」按钮：菜单右边缘贴着按钮右边缘，顶部从按钮下方弹出（不再写死坐标）
+    x = c.anchor.x - menu.offsetWidth;
+    y = c.anchor.y;
   }
   menu.style.left = `${Math.max(0, Math.min(x, win.clientWidth - menu.offsetWidth))}px`;
   menu.style.top = `${Math.max(0, Math.min(y, win.clientHeight - menu.offsetHeight))}px`;
@@ -872,16 +948,19 @@ function loginHTML() {
 function modalHTML() {
   const m = store.modal; if (!m) return '';
   const field = (k, ph, v) => `<label class="field" style="margin-top:12px"><input class="inp" data-modal="${k}" value="${esc(v || '')}" placeholder="${ph}" spellcheck="false"></label>`;
-  const body = {
-    confirm: `<p>${m.text}</p>`,
-    newpl: `<p>创建一个新的本地歌单，可稍后从 NAS 同步。</p>${field('name', '歌单名称', m.name || '')}`,
-    renamepl: `<p>重命名歌单「${esc(m.name)}」。</p>${field('name', '歌单名称', m.name)}`,
-    addpl: `<p>选择要加入的歌单：</p><div class="pl-list">${store.playlists.map(p => `<div class="it" data-act="addplto" data-arg="${p.id}">${ic('playlist', 16)}<span>${esc(p.t)}</span><b class="num">${p.songs.length}</b></div>`).join('')}</div>`,
-    info: `<div class="kv">${m.rows.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`,
-    shortcuts: `<div class="kv">${[['Ctrl K', '命令面板'], ['Ctrl F', '搜索'], ['Space', '播放 / 暂停'], ['← / →', '上一首 / 下一首'], ['Ctrl P', '播放列表'], ['L', '沉浸播放页'], ['Ctrl ,', '设置'], ['Esc', '关闭浮层'], ['右键', '上下文菜单']].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`,
-    addfolder: `<p>输入 NAS 上的音乐目录路径。</p>${field('path', '/nas/music/新目录', '')}`,
-    adduser: `<p>新用户将拥有独立的收藏、歌单与播放记录。</p>${field('name', '用户名', '')}`
-  }[m.type];
+  /* 按类型惰性求值：以前所有分支写在一个对象字面量里，一次性全部求值，
+     于是「添加到歌单」这种没有 rows 的弹窗也会去跑 m.rows.map → 整个弹窗崩掉。 */
+  let body = '';
+  switch (m.type) {
+    case 'confirm': body = `<p>${m.text}</p>`; break;
+    case 'newpl': body = `<p>创建一个新的本地歌单，可稍后从 NAS 同步。</p>${field('name', '歌单名称', m.name || '')}`; break;
+    case 'renamepl': body = `<p>重命名歌单「${esc(m.name)}」。</p>${field('name', '歌单名称', m.name)}`; break;
+    case 'addpl': body = `<p>选择要加入的歌单：</p><div class="pl-list">${store.playlists.map(p => `<div class="it" data-act="addplto" data-arg="${p.id}">${ic('playlist', 16)}<span>${esc(p.t)}</span><b class="num">${p.songs.length}</b></div>`).join('')}</div>`; break;
+    case 'info': body = `<div class="kv">${(m.rows || []).map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`; break;
+    case 'shortcuts': body = `<div class="kv">${[['Ctrl K', '命令面板'], ['Ctrl F', '搜索'], ['Space', '播放 / 暂停'], ['← / →', '上一首 / 下一首'], ['Ctrl P', '播放列表'], ['L', '沉浸播放页'], ['Ctrl ,', '设置'], ['Esc', '关闭浮层'], ['右键', '上下文菜单']].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`; break;
+    case 'addfolder': body = `<p>输入 NAS 上的音乐目录路径。</p>${field('path', '/nas/music/新目录', '')}`; break;
+    case 'adduser': body = `<p>新用户将拥有独立的收藏、歌单与播放记录。</p>${field('name', '用户名', '')}`; break;
+  }
   const ok = m.type === 'confirm' ? (m.ok || '确定') : m.type === 'info' || m.type === 'shortcuts' || m.type === 'addpl' ? '' : (m.ok || '确定');
   return `
 <div class="scrim" data-act="scrim">
@@ -975,10 +1054,23 @@ const rerender = () => { render(); persistSettings(); };
 
 /* ============ 行为 ============ */
 let toastTimer = 0;
+/* 提示条局部重绘：只换提示条节点，不整页 rerender（免得打断滚动与输入）。
+   以前 toast() 只写 store.toast、不重绘 —— 提示条要等下一次 render 才出现，
+   而「加入播放列表」「下一首播放」这类动作根本不重绘，于是等于没有反馈。 */
+function paintToast() {
+  const win = $('#win');
+  if (!win) return;
+  const old = win.querySelector(':scope > .toast');
+  if (!store.toast) { if (old) old.remove(); return; }
+  const html = toastHTML();
+  if (old) old.outerHTML = html;
+  else win.insertAdjacentHTML('beforeend', html);
+}
 function toast(text, act, arg, actText) {
   store.toast = { text, act, arg, actText };
+  paintToast();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { store.toast = null; const t = $('#win .toast'); if (t) t.remove(); }, 2600);
+  toastTimer = setTimeout(() => { store.toast = null; paintToast(); }, 2600);
 }
 const go = (route, params = {}, nav) => { store.route = route; store.params = params; store.nav = nav || NAV_OF[route] || route; store.sel.clear(); if (route !== 'search') store.keepFocus = false; rerender(); };
 
@@ -1132,17 +1224,24 @@ const ACT = {
     if (a === 'folders' && FN.hasTauri && !store.libRoots) ACT.folderroot();
   },
   openalbum: (a) => {
-    // a 可能是 guid、mock id（a1）或专辑名
-    let al = ALBUMS.find(x => x.id === a) || ALBUMS.find(x => x.t === a);
-    if (!al) return;
-    go('album', { id: al.id });
-    if (FN.hasTauri) loadDetail('album', al.id);
+    // a 可能是服务端专辑 guid、mock id（a1）或专辑名；
+    // 真实数据里这张专辑未必已经出现在专辑列表里 → 用 guid 直接开页并拉详情
+    const al = ALBUMS.find(x => x.id === a) || ALBUMS.find(x => x.t === a);
+    const id = al ? al.id : a;
+    if (!id) { toast('未找到专辑'); return rerender(); }
+    go('album', { id });
+    if (FN.hasTauri) loadDetail('album', id);
   },
   openartist: a => {
-    const ar = ARTISTS.find(x => x.name === a || x.id === a);
-    if (!ar) return;
-    go('artist', { name: ar.name, id: ar.id });
-    if (FN.hasTauri) loadDetail('artist', ar.id);
+    // a 可能是歌手 guid 列表（多歌手曲目以第一位为准）或歌手名
+    const ids = String(a || '').split(',').map(x => x.trim()).filter(Boolean);
+    const first = ids[0] || '';
+    const ar = ARTISTS.find(x => x.id === first) || ARTISTS.find(x => x.name === first);
+    const id = ar ? ar.id : first;
+    if (!id) { toast('未找到歌手'); return rerender(); }
+    go('artist', { name: ar ? ar.name : first, id });
+    if (FN.hasTauri) loadDetail('artist', id);
+    if (ids.length > 1) toast('这首歌曲有 ' + ids.length + ' 位歌手' + (ar ? '，已打开「' + ar.name + '」' : ''));
   },
   openplaylist: a => {
     const p = store.playlists.find(x => x.id === a);
@@ -1160,7 +1259,15 @@ const ACT = {
   },
   play: a => { play(a); rerender(); },
   qplay: a => { play(a); rerender(); },
-  playnext: a => { if (a === store.now) return; store.queue = store.queue.filter(x => x !== a); store.queue.unshift(a); toast('已设为下一首播放'); },
+  playnext: a => {
+    if (!songById(a)) return;
+    if (a === store.now) { toast('该曲目正在播放'); return rerender(); }
+    store.queue = store.queue.filter(x => x !== a);
+    store.queue.unshift(a);
+    toast('已设为下一首播放');
+    FN.scheduleSave();
+    rerender();
+  },
   next: () => { if (FN.hasTauri && store.libraryStatus !== 'ready') return; next(false); rerender(); },
   prev: () => { if (FN.hasTauri && store.libraryStatus !== 'ready') return; prev(); rerender(); },
   mode: a => {
@@ -1172,8 +1279,15 @@ const ACT = {
   eqtoggle: () => { store.set.eq = !store.set.eq; toast(store.set.eq ? '均衡器已开启' : '均衡器已关闭'); rerender(); },
   seek: a => { store.pos = +a; store.playing = true; if (FN.hasTauri) FN.seekReal(a); FN.scheduleSave(); rerender(); },
   fav: a => {
-    if (FN.hasTauri) { FN.favToggle(a).then(ok => { if (ok) rerender(); }); return; }
-    store.favs.has(a) ? store.favs.delete(a) : store.favs.add(a); toast(store.favs.has(a) ? '已加入收藏' : '已取消收藏'); rerender();
+    const on = store.favs.has(a);
+    if (FN.hasTauri) {
+      // 失败时 FN.favToggle 自己回滚并提示「收藏操作失败：…」，这里只补成功反馈
+      FN.favToggle(a).then(ok => { if (ok) toast(on ? '已取消收藏' : '已加入收藏'); rerender(); });
+      return;
+    }
+    on ? store.favs.delete(a) : store.favs.add(a);
+    toast(on ? '已取消收藏' : '已加入收藏');
+    rerender();
   },
   // 收藏整张专辑：服务端只有曲目级收藏，逐首收藏/取消这张专辑下的全部曲目
   favalbum: a => {
@@ -1205,7 +1319,14 @@ const ACT = {
   resume: a => { const r = store.resume.find(x => x[0] === a); play(a, r ? r[1] : 0); rerender(); },
   playall: a => { const ids = idsOf(a); if (ids.length) { setQueue(ids, ids[0]); toast('已播放 ' + ids.length + ' 首'); rerender(); } else toast('没有可播放的歌曲'); },
   queueadd: a => { const ids = idsOf(a); store.queue = store.queue.concat(ids.filter(x => !store.queue.includes(x))); toast('已加入 ' + ids.length + ' 首'); FN.scheduleSave(); rerender(); },
-  queueaddsong: a => { if (!store.queue.includes(a)) store.queue.push(a); toast('已加入播放列表'); FN.scheduleSave(); },
+  queueaddsong: a => {
+    if (!songById(a)) return;
+    if (store.queue.includes(a)) { toast('已在播放列表中'); return rerender(); }
+    store.queue = store.queue.concat(a);
+    toast('已加入播放列表');
+    FN.scheduleSave();
+    rerender();
+  },
   qremove: a => { store.queue = store.queue.filter(x => x !== a); if (store.now === a) next(true); FN.scheduleSave(); rerender(); },
   qclear: () => { store.queue = []; store.past = []; toast('播放列表已清空'); FN.scheduleSave(); rerender(); },
   qreorder: () => { store.qReorder = !store.qReorder; rerender(); },
@@ -1242,13 +1363,37 @@ const ACT = {
     });
   },
   roam: () => { const ids = allSongs().map(s => s.id).sort(() => Math.random() - .5).slice(0, 30); setQueue(ids, ids[0]); toast('音乐漫游 · 已生成 30 首'); rerender(); },
-  more: a => { store.ctx = { kind: songById(a) ? 'song' : 'album', song: songById(a) ? a : null, id: a, x: 760, y: 220 }; rerender(); },
+  // 「更多」菜单：贴着被点的那个按钮弹出（记录按钮相对窗口的坐标，菜单渲染出来后再按实际宽度右对齐）
+  more: (a, ev) => {
+    const s = songById(a);
+    const win = $('#win');
+    const btn = ev && ev.target && ev.target.closest ? ev.target.closest('[data-act="more"]') : null;
+    let anchor = null;
+    if (btn && win) {
+      const r = btn.getBoundingClientRect(), w = win.getBoundingClientRect();
+      anchor = { x: r.right - w.left - win.clientLeft, y: r.bottom - w.top - win.clientTop + 4 };
+    }
+    store.ctx = { kind: s ? 'song' : 'album', song: s ? a : null, id: a, x: anchor ? anchor.x : 760, y: anchor ? anchor.y : 220, anchor };
+    rerender();
+  },
   info: a => {
     const s = songById(a), al = ALBUMS.find(x => x.id === a);
-    if (s) store.modal = { type: 'info', title: '歌曲信息', rows: [['歌曲', s.t], ['歌手', s.a], ['专辑', s.al], ['时长', mmss(s.d)], ['格式', s.fmt], ['音质', s.q], ['大小', s.size || '—'], ['文件', `/nas/music/${s.a}/${s.t}.${s.fmt.toLowerCase()}`]] };
+    // 歌曲信息只写真实字段（文件名 / 路径 / 采样率…），没有的就不写，不编造 /nas/music/xxx.flac
+    if (s) store.modal = { type: 'info', title: '歌曲信息', rows: FN.trackInfoRows(s) };
     else if (al) store.modal = { type: 'info', title: '专辑信息', rows: [['专辑', al.t], ['歌手', al.a], ['年份', al.y], ['曲目', al.n + ' 首'], ['格式', al.fmt], ['音质', al.q]] };
     else return;
     rerender();
+  },
+  // 复制文件名：写系统剪贴板，不是弹一句「已复制」就完事
+  copyfile: a => {
+    const s = songById(a);
+    if (!s) return;
+    const name = FN.fileNameOf(s);
+    if (!name) { toast('没有可复制的文件名'); return rerender(); }
+    FN.copyText(name).then(ok => {
+      toast(ok ? '已复制文件名：' + name : '复制失败：剪贴板不可用');
+      rerender();
+    });
   },
   toast: a => { toast(a); rerender(); },
   theme: () => { store.theme = store.theme === 'dark' ? 'light' : 'dark'; rerender(); },
@@ -1281,22 +1426,36 @@ const ACT = {
   artistsort: a => { store.artists.sort = a; rerender(); },
   genre: a => { store.genre = a; go('genre', {}, 'genres'); if (FN.hasTauri) loadDetail('genre', a); },
   // 文件夹页：按服务端 folder-view 的绝对路径浏览
+  // 打开目录时把这一层也存进树缓存 —— 祖先链留在左树上，不再被压塌
   folderopen: a => {
     if (!FN.hasTauri) return toast('仅桌面客户端支持文件夹浏览');
     store.folderPath = a;
     store.folderTree = null;
+    expandAncestors(a);
     rerender();
     FN.folderView(a).then(t => {
       store.folderTree = t;
       if (t && t.tracks) FN.addSongs(t.tracks);
+      if (t) { folderNodeCache(a, t); store.folderExpanded.add(a); }
+      rerender();
+    });
+  },
+  // 只展开/收起某个目录，不改变当前浏览的目录
+  folderexp: a => {
+    if (!FN.hasTauri) return toast('仅桌面客户端支持文件夹浏览');
+    if (store.folderExpanded.has(a)) { store.folderExpanded.delete(a); return rerender(); }
+    store.folderExpanded.add(a);
+    rerender();
+    if (store.folderNodes[a]) return;          // 已经拉过这层了
+    FN.folderView(a).then(t => {
+      if (!t) { store.folderExpanded.delete(a); return rerender(); }
+      folderNodeCache(a, t);
       rerender();
     });
   },
   folderup: () => {
-    const p = store.folderPath || '';
-    if (!p) return;
-    const i = p.lastIndexOf('/');
-    const parent = i > 0 ? p.slice(0, i) : '';
+    const parent = folderParent(store.folderPath || '');
+    if (!parent) return;
     ACT.folderopen(parent);
   },
   folderroot: () => {
@@ -1328,6 +1487,14 @@ const ACT = {
   },
   searchtab: a => { store.search.tab = a; rerender(); },
   searchq: a => { store.search.q = a; store.keepFocus = true; go('search', {}, 'search'); runSearch(a); },
+  // 搜索框一键清空：清词 + 清上一次的结果 + 作废在途的搜索，焦点留在输入框
+  searchclear: (a, ev) => {
+    if (ev && ev.preventDefault) ev.preventDefault();   // 别让 <label> 的默认行为再触发一次
+    store.search.q = '';
+    ++searchToken;                    // 在途的搜索请求回来时会被丢弃
+    runSearch('');                    // 内部会清掉 searchResult 并重绘
+    const q = $('#q'); if (q) { q.focus(); q.setSelectionRange(0, 0); }
+  },
   clearhist: () => { store.search.history = []; toast('搜索历史已清空'); rerender(); },
   ms: () => { store.ms = !store.ms; store.sel.clear(); rerender(); },
   sel: a => { store.sel.has(a) ? store.sel.delete(a) : store.sel.add(a); rerender(); },
@@ -1538,10 +1705,10 @@ ACT['open-album'] = ACT.openalbum;
 ACT['open-artist'] = ACT.openartist;
 ACT['open-playlist'] = ACT.openplaylist;
 
-function dispatch(act, arg) {
+function dispatch(act, arg, ev) {
   const fn = ACT[act];
   if (!fn) return false;
-  fn(arg || '');
+  fn(arg || '', ev);
   return true;
 }
 
@@ -1559,7 +1726,7 @@ document.addEventListener('click', e => {
     store.ctx = null;
     $('#win > .ctx')?.remove();
   }
-  dispatch(t.dataset.act, t.dataset.arg);
+  dispatch(t.dataset.act, t.dataset.arg, e);
 });
 
 document.addEventListener('input', e => {
