@@ -535,40 +535,6 @@ pub async fn probe_report(msg: String) -> Result<(), String> {
     .map_err(|_| "日志写入任务异常退出".to_string())
 }
 
-/// 用已有 token 建立会话（NAS OAuth 换到 token 后调用）
-pub fn adopt_token(
-    state: &AppState,
-    token: &str,
-    user_name: &str,
-    server_name: &str,
-    base: &str,
-) -> Result<(), String> {
-    if token.is_empty() {
-        return Err("令牌为空".into());
-    }
-    let client = build_client_for(crate::tls::has_pinned_cert(), None)?;
-    // 校验令牌可用
-    let url = format!("{base}{API_PREFIX}/user/me");
-    let me = get_json(&client, &url, Some(token)).and_then(|v| expect_code(&v).map(|d| d.to_string()));
-    let name = match me {
-        Ok(s) => serde_json::from_str::<Value>(&s)
-            .ok()
-            .and_then(|d| d["name"].as_str().map(String::from))
-            .unwrap_or_else(|| user_name.to_string()),
-        Err(e) => return Err(e),
-    };
-    store::store().save_session(&SessionFile {
-        base: base.to_string(),
-        token: token.to_string(),
-        token_encrypted: false,
-        user_name: name,
-        server_name: server_name.to_string(),
-    })
-    .map_err(|e| format!("会话落盘失败: {e}"))?;
-    state.replace_session(Some(Session { client, base: base.to_string(), token: token.to_string() }));
-    Ok(())
-}
-
 /* ============ 命令：state_get / state_set（本地播放状态） ============ */
 #[tauri::command]
 pub async fn state_get() -> Result<Option<PlaybackState>, String> {

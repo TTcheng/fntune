@@ -215,7 +215,7 @@ const GENRES = [
 // GENRES 在真实数据下会被替换为对象数组 {id,t,n,pal}，这里要兼容两种形态。
 const GENRE_MAP = Object.fromEntries(GENRES.map(g => Array.isArray(g) ? [g[0], g[3] || []] : [g.t, []]));
 // 注：文件夹目录已改为服务端 folder-view（见 client/net.js 的 folderView），不再有 mock 目录。
-const USERS = [['demo', 'NAS 管理员', '独立账号'], ['mom', '家庭成员', 'NAS 账号'], ['guest', '访客', 'NAS 账号']];
+const USERS = [['demo', '管理员', '独立账号'], ['mom', '家庭成员', '独立账号'], ['guest', '访客', '独立账号']];
 const LYRICS_EN = [
   'The tide recedes, the sand keeps yesterday',
   'I split my earphones with you',

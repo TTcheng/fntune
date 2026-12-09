@@ -64,9 +64,9 @@ Tauri 2 写的，不是 Electron：安装包 2.3 MB，打开就用。
 
 ## 功能一览
 
-完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 29 项 / 未实现 27 项，含假实现审计）。
+完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 28 项 / 未实现 27 项，含假实现审计）。
 
-**连接与账号**　地址校验与归一化 · 独立音乐账号登录 · NAS 账号 OAuth 登录 · 会话持久化与自动恢复 · 令牌 DPAPI 加密
+**连接与账号**　地址校验与归一化 · 独立音乐账号登录 · 会话持久化与自动恢复 · 令牌 DPAPI 加密
 
 **曲库浏览**　曲目 / 专辑 / 歌手 / 风格四类列表 · 真实封面（缺失时生成式兜底）· 专辑 / 歌手 / 风格详情 · 文件夹目录树 · 服务端搜索（四 tab + 关键词高亮 + 搜索历史）· 歌单
 
@@ -121,7 +121,6 @@ FnTune/
 │     ├─ store.rs         # session/device/playback/settings 四份原子写
 │     ├─ secret.rs        # DPAPI 令牌加密
 │     ├─ tls.rs           # 严格模式 + 指纹
-│     ├─ oauth.rs         # NAS 账号 OAuth
 │     ├─ smtc.rs          # 原生 SMTC（⚠ 未编译，见 FEATURES.md 9.3）
 │     └─ media.rs         # fnmedia:// 协议代理（注入 token，透传 Range）
 ├─ ui/                    # 设计稿（只读）：DESIGN.md / prototype / tools / icon

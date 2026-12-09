@@ -10,13 +10,12 @@
 
 ---
 
-## 一、已实现并实机验证（29 项）
+## 一、已实现并实机验证（28 项）
 
 | 功能 | 验证证据 |
 |---|---|
 | 连接 NAS（地址校验 / 归一化） | `parse_base` 单测；`:5666` → `:5667` 自动升级 |
 | 独立音乐账号密码登录 | SHA-256 → `music-token` 落盘 `%APPDATA%\FnTune\session.json` |
-| **NAS 账号（OAuth）登录** | 子窗口打开 `/signin?client_id=…&redirect_uri=fnmusic://oauth` → 拦回调取 code → `/user/auth-login`；`signin_url`/`extract_code` 单测 |
 | 会话持久化 + 自动恢复 | 重启后 `HYDRATE_OK`，无需重新登录 |
 | 播放状态持久化 | 重启回到上次曲目与位置（实测 37s）、**暂停态**、队列/音量/播放模式全恢复 |
 | **令牌 DPAPI 加密存储** | `token_encrypted: true`，密文经 base64 入盘；只有当前 Windows 用户可解；旧版明文自动升级 |
@@ -124,7 +123,7 @@
 | 31 | 证书固定（严格模式） | 已实现**严格模式**（用户把 fnOS 证书放到 `%APPDATA%\FnTune\server.pem` 即启用严格校验）+ 指纹展示；**自动 TOFU 未实现** | Rust 生态里 reqwest/native-tls 都不暴露对端证书（`peer_certificates` 未公开），自动记录指纹需要 TLS 层自行取证书，只有 OpenSSL 后端的 `openssl` crate 支持而它要求额外运行时 |
 | 32 | 失败重试 / 断线重连 | 无 | 需退避重试 + 连接状态机 |
 | 33 | 虚拟列表 | 表格已窗口化（±24 行 + 增量挪行）；**网格未做**（`vgrid` 只追加不回收） | 十万级曲库的网格会卡；需窗口化或回收 |
-| 34 | 深链 / 协议注册 | `fnmusic://` 已注册（OAuth 回调用），但未做深链解析 | `fnmusic://track/<guid>` 之类的打开链接 |
+| 34 | 深链 / 协议注册 | 无自定义协议（随 NAS OAuth 一并移除），未做深链解析 | `fnmusic://track/<guid>` 之类的打开链接 |
 | 35 | 多语言 | 仅简体中文 | 设计稿 §8 明确其余为占位 |
 | 36 | 单实例 | 可开多个实例 | 需单实例锁 + 二次启动提到前台 |
 | 37 | 日志查看 / 崩溃上报 | 仅 `probe.log`（无轮转）+ `audit.log`（写操作审计） | 需 `tauri-plugin-log` + 用户可见的反馈入口 |
@@ -252,7 +251,7 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 | 原生 SMTC | `src-tauri/src/smtc.rs`（147 行）存在，但 `main.rs` **无 `mod smtc;`**，`Cargo.toml` 的 `windows` 依赖被注释 → **整个文件从未编译** |
 | 托盘 / 最小化到托盘 | `tauri-plugin-tray-icon` 未引入；`client/app.js:1533` 只弹「最小化到托盘」toast |
 | 任务栏 JumpList / 自动更新 / 代码签名 | 无依赖、无配置 |
-| mDNS 发现 / 多服务器切换 / 访问码 / 单实例锁 / 深链解析 / 日志面板 / 多语言 | 无实现（`fnmusic://` 仅作 OAuth 回调，未做深链解析） |
+| mDNS 发现 / 多服务器切换 / 访问码 / 单实例锁 / 深链解析 / 日志面板 / 多语言 | 无实现（自定义协议已随 NAS OAuth 移除，未做深链解析） |
 
 ### 9.4 工程缺口
 
@@ -310,7 +309,6 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 | **音乐库根目录** | `GET /shared-library/list` → `{list:[{guid,name,path,…}]}`，`path` 即 folder-view 的根路径（如 `/vol1/media/music`）。**member 账号可读**；`GET /app-center/authed-dir/list` 与 `GET /settings/server` 是 admin only |
 | **歌单创建** | `POST /playlist/create` body `{name}` → `{guid,name,coverId,createdAt,updatedAt}`。加曲目 `POST /playlist/add-track {guid,trackGUIDs:[…]}` |
 | 详情参数名 | 专辑 `albumGUID`、歌手 `artistGUID`、歌单 `playlistGUID`、风格 `genreGUID`（**全部大写 GUID**） |
-| NAS OAuth | `GET /sys/config` → `data.nasOAuth.clientId`；`/signin?client_id=…&redirect_uri=…&app_name=brand.music` → 回调带 `code` → `POST /user/auth-login {code, deviceId}` |
 | COEP | API 响应带 `cross-origin-embedder-policy: require-corp` → WebView 内直连跨域媒体必被拦，必须走 Rust 代理 |
 | Windows scheme | Tauri 2 把自定义 scheme 映射为 `http://<scheme>.localhost`，**不是** `fnmedia://`；写错则 WebView2 完全不请求 |
 | HLS 跨域 | hls.js 用 XHR 拉 m3u8/分片 → fnmedia 代理必须返回 `Access-Control-Allow-Origin` 与 OPTIONS 预检响应 |
@@ -321,7 +319,7 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 | 测试 | 位置 | 数量 |
 |---|---|---|
-| Rust 单元测试 | `src-tauri/src/{api,oauth,media,tls,secret,store}.rs` | 29（SHA-256 向量、地址归一化、地址拒绝、路径白名单、OAuth URL 生成、OAuth code 提取、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移等） |
+| Rust 单元测试 | `src-tauri/src/{api,media,tls,secret,store}.rs` | 26（SHA-256 向量、地址归一化、地址拒绝、路径白名单、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移等） |
 | 前端纯函数测试 | `client/{net,config,lifecycle,playbar}.test.mjs` | 53（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、播放条进度同源、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2 等） |
 | 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,playbar,searchclear,foldertree}.test.mjs` | 11（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；音量悬停数值与播放条溢出；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |

@@ -287,20 +287,6 @@ const FN = (() => {
     return invoke('logout');
   }
 
-  /* ============ NAS 账号（OAuth）登录 ============ */
-  async function oauthStart(addr) {
-    if (!hasTauri) throw new Error('仅桌面客户端支持');
-    const a = parseAddress(addr);
-    if (!a.ok) throw new Error(a.err);
-    await invoke('oauth_start', { addr: a.base });
-  }
-  async function oauthExchange(code, addr) {
-    if (!hasTauri) throw new Error('仅桌面客户端支持');
-    const a = parseAddress(addr);
-    if (!a.ok) throw new Error(a.err);
-    return invoke('oauth_exchange', { code, addr: a.base });
-  }
-
   /* 播放状态持久化（Rust 侧 store.json） */
   let saveTimer = 0;
   function scheduleSave() {
@@ -1106,7 +1092,7 @@ const FN = (() => {
     loadSettings, saveSettings, invalidate, addSongs,
     copyText, fileNameOf, trackInfoRows, fmtTime,
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
-  oauthStart, oauthExchange, testTranscodePlay, playlistPreviews,
+  testTranscodePlay, playlistPreviews,
   updateMediaSession, bindMediaSessionActions,
   authedDirs, authedDirSubs, libraryRoots, folderView, clearPlayHistory,
   playlistCreate, playlistEdit, playlistDelete, playlistAddTracks, playlistRemoveTracks,

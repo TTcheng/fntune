@@ -2,7 +2,6 @@
 
 mod api;
 mod media;
-mod oauth;
 mod secret;
 mod store;
 mod tls;
@@ -159,34 +158,6 @@ fn main() {
                     }
                 });
             }
-        })
-        .register_asynchronous_uri_scheme_protocol("fnmusic", |ctx, request, responder| {
-            let url = request.uri().to_string();
-            let app = ctx.app_handle().clone();
-            if let Some(code) = oauth::extract_code(&url) {
-                eprintln!("[oauth] callback code captured");
-                let app2 = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    // 把 code 交给主窗口处理
-                    if let Some(w) = app2.get_webview_window("main") {
-                        let _ = w.eval(&format!(
-                            "window.__FN_OAUTH_CODE && window.__FN_OAUTH_CODE({})",
-                            serde_json::to_string(&code).unwrap_or_default()
-                        ));
-                    }
-                    // 关闭授权窗口
-                    if let Some(w) = app2.get_webview_window("oauth") {
-                        let _ = w.close();
-                    }
-                });
-            }
-            responder.respond(
-                http::Response::builder()
-                    .status(200)
-                    .header("Content-Type", "text/html; charset=utf-8")
-                    .body("<!doctype html><meta charset=utf-8><title>授权完成</title><body style=\"font:16px sans-serif;padding:40px;background:#14121b;color:#f4f2f8\">授权完成，可以关闭此窗口。</body>".as_bytes().to_vec())
-                    .unwrap(),
-            );
         });
     builder
         // 只用这一个 setup：Tauri 2 的 `Builder::setup` 是覆盖语义（`self.setup = Box::new(setup)`），
@@ -222,9 +193,7 @@ fn main() {
             api::settings_set,
             api::app_exit,
             tls::tls_info,
-            tls::tls_fingerprint,
-            oauth::oauth_start,
-            oauth::oauth_exchange
+            tls::tls_fingerprint
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

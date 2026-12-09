@@ -39,7 +39,7 @@ const store = {
   // 左侧目录树：已加载节点的缓存（path → {name, folders}）+ 展开状态，
   // 钻取子目录时祖先链留在树上，切页回来也不塌
   folderNodes: {}, folderExpanded: new Set(),
-  login: { addr: '', user: '', pass: '', mode: 'music' },
+  login: { addr: '', user: '', pass: '' },
   users: USERS.map(u => ({ n: u[0], r: u[1], t: u[2], on: u[0] === 'demo' }))
 };
 
@@ -111,7 +111,7 @@ function sidebarHTML() {
   <div class="sb-label">音乐</div>${nav(NAV_MAIN)}
   <div class="sb-label">工具<span class="ib" data-act="newpl" title="新建歌单">${ic('plus', 15)}</span></div>${nav(NAV_SYS)}
   <div class="sb-label">服务器</div>${nav(NAV_SRV)}
-  <div class="sb-user" data-act="usermenu"><div class="av">♪</div><div style="min-width:0"><div class="n">${esc(store.login.user)}</div><div class="r">NAS 管理员 · ${store.login.mode === 'nas' ? 'NAS 账号' : '独立账号'}</div></div><span class="ib" style="margin-left:auto">${ic('more', 16)}</span></div>`;
+  <div class="sb-user" data-act="usermenu"><div class="av">♪</div><div style="min-width:0"><div class="n">${esc(store.login.user)}</div><div class="r">独立音乐账号</div></div><span class="ib" style="margin-left:auto">${ic('more', 16)}</span></div>`;
 }
 /* 当前曲目可能为空（生产环境启动时已清掉 mock 播放态）→ 用占位对象 */
 const NO_SONG = { id: '', t: '未在播放', a: '', al: '', d: 0, fmt: '', q: '', size: '', cue: false, coverId: null };
@@ -723,7 +723,7 @@ VIEWS.settings = () => {
     <div class="card2" style="padding:18px 16px">
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px"><span class="tb-logo" style="width:44px;height:44px;border-radius:12px">${ic('note', 22, 'stroke-width="2.2"')}</span><div><div style="font-size:16px;font-weight:600">FnTune 桌面版</div><div style="font-size:12px;color:var(--text-3);margin-top:2px">版本 1.1.19 · Windows 11 · 设计原型</div></div></div>
       ${row2('服务器', esc(store.serverName || 'fnOS') + ' · ' + esc(store.conn), btn('重新连接', 'refresh', 'sm', 'reconnect'))}
-      ${row2('账号', esc(store.login.user) + ' · ' + (store.login.mode === 'nas' ? 'NAS 账号' : '独立音乐账号'), btn('切换账号', 'user', 'sm', 'login'))}
+      ${row2('账号', esc(store.login.user) + ' · 独立音乐账号', btn('切换账号', 'user', 'sm', 'login'))}
       ${row2('快捷键', '查看全部键盘操作', btn('查看', 'info', 'sm', 'shortcuts'))}
       ${row2('检查更新', '已是最新版本', btn('检查', 'refresh', 'sm', 'toast', '已是最新版本 1.1.19'))}
     </div>`
@@ -774,7 +774,6 @@ VIEWS.users = () => `
     ${store.users.map((u, i) => row2(`<span style="display:flex;align-items:center;gap:10px"><span class="av" style="width:30px;height:30px;font-size:13px">${u.n[0]}</span>${esc(u.n)}${u.on ? ' <span class="tag accent">当前</span>' : ''}</span>`, `${u.r} · ${u.t}`, `<span style="display:flex;gap:6px">${btn(u.on ? '已登录' : '切换', 'user', 'sm' + (u.on ? '' : ' primary'), 'switchuser', u.n)}${btn('权限', 'lock', 'sm', 'toast', '已打开 ' + u.n + ' 的权限设置')}</span>`)).join('')}
   </div>
   <div class="card2">
-    ${row2('独立音乐账号', '不依赖 NAS 账号，单独登录音乐服务', sw(true, 'toast', '已开启独立音乐账号'))}
     ${row2('多设备同步', '收藏、歌单与播放位置跨设备同步', sw(true, 'toast', '已开启多设备同步'))}
   </div>
   </div>
@@ -971,17 +970,11 @@ function loginHTML() {
     <h1>登录</h1><div class="sub">连接到你的飞牛 NAS 音乐服务</div>
     <div class="lbl">服务器地址</div>
     <label class="field"><span class="ic">${ic('globe', 16)}</span><input class="inp" data-login="addr" placeholder="nas.local:5667" value="${esc(l.addr)}" spellcheck="false"></label>
-    <div class="lbl">账号类型</div>
-    <div class="conn" style="grid-template-columns:1fr 1fr">${[['nas', 'NAS 账号', '与 fnOS 账号一致'], ['music', '独立音乐账号', '仅音乐服务']].map(([k, n, d]) => `<div class="c${l.mode === k ? ' on' : ''}" data-act="loginmode" data-arg="${k}"><b>${n}</b><span class="st">${d}</span></div>`).join('')}</div>
     <div class="lbl">用户名</div>
     <label class="field"><span class="ic">${ic('user', 16)}</span><input class="inp" data-login="user" value="${esc(l.user)}" spellcheck="false"></label>
     <div class="lbl">密码</div>
     <label class="field focus"><span class="ic">${ic('lock', 16)}</span><input class="inp" type="password" data-login="pass" value="${esc(l.pass)}" placeholder="••••••••"></label>
     <div style="display:flex;gap:10px;align-items:center;margin-top:6px">${btn('登录并连接', 'check', 'primary', 'loginsubmit')}${btn('取消', 'x', 'ghost', 'closeoverlay')}<span style="margin-left:auto;font-size:12px;color:var(--text-3)">${ic('info', 13)} 忘记密码？在 fnOS 中重置</span></div>
-    <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center">
-      ${btn('使用 NAS 账号登录', 'globe', '', 'oauthlogin')}
-      <span style="font-size:12px;color:var(--text-3)">在弹出的窗口中完成 fnOS 授权</span>
-    </div>
     <div class="hint">登录后会在本机保存会话令牌，可随时在「设置 → 关于」中退出。</div>
   </div>
 </div>`;
@@ -1257,7 +1250,6 @@ const idsOf = spec => {
   if (k === 'cue') return allSongs().filter(s => s.cue).map(s => s.id);
   return [];
 };
-let oauthAddress = '';
 const ACT = {
   nav: a => {
     go(a);
@@ -1632,25 +1624,6 @@ const ACT = {
     if (!FN.hasTauri) { toast('已退出登录'); return doLogin(); }
     FN.logout().then(() => { toast('已退出登录'); location.reload(); }).catch(doLogin);
   },
-  loginmode: a => { store.login.mode = a; rerender(); },
-  oauthlogin: () => {
-    if (!FN.hasTauri) return toast('仅桌面客户端支持 NAS 账号登录');
-    const l = store.login;
-    if (!l.addr.trim()) return toast('请先填写服务器地址');
-    store.loginBusy = true; rerender();
-    const addr = l.addr;
-    oauthAddress = addr;
-    FN.oauthStart(addr).then(() => {
-      store.loginBusy = false;
-      toast('请在弹出的窗口中完成授权');
-      rerender();
-    }).catch(e => {
-      store.loginBusy = false;
-      if (oauthAddress === addr) oauthAddress = '';
-      toast('无法打开授权窗口：' + (e.message || e));
-      rerender();
-    });
-  },
   loginsubmit: () => {
     const l = store.login;
     if (!FN.hasTauri) { // 原型环境：维持 mock 行为
@@ -1731,7 +1704,7 @@ const ACT = {
       ACT.folderopen(p);
       return;
     }
-    if (m.type === 'adduser') { if (!val('name')) return toast('请输入用户名'); store.users.push({ n: val('name'), r: '家庭成员', t: 'NAS 账号', on: false }); store.modal = null; toast('已添加用户 ' + val('name')); rerender(); return; }
+    if (m.type === 'adduser') { if (!val('name')) return toast('请输入用户名'); store.users.push({ n: val('name'), r: '家庭成员', t: '独立账号', on: false }); store.modal = null; toast('已添加用户 ' + val('name')); rerender(); return; }
     if (m.type === 'confirm') { const fn = ACT[m.onok]; store.modal = null; if (fn) { fn(m.arg); } return; }
     store.modal = null; rerender();
   },
@@ -1957,26 +1930,6 @@ function updateLyricHighlight() {
 setInterval(() => { if (store.playing) FN.scheduleSave(); }, 10000);
 /* 关闭前保存一次（页面 unload 也能触发） */
 window.addEventListener('beforeunload', () => { if (FN.hasTauri) FN.savePlayback(); });
-
-/* NAS OAuth 回调：Rust 拦截 fnmusic://oauth?code=… 后调用此函数 */
-window.__FN_OAUTH_CODE = async function (code) {
-  try {
-    if (!oauthAddress) return;
-    const addr = oauthAddress;
-    oauthAddress = '';
-    const data = await FN.oauthExchange(code, addr);
-    FN.setServer(data);
-    store.login.user = (data && data.user && data.user.name) || store.login.user;
-    store.conn = '已连接'; store.online = true; store.overlay = null;
-    toast('登录成功 · ' + store.login.user);
-    const request = FN.loadLibrary();
-    rerender();
-    await request.then(n => toast(`已加载 ${n} 首曲目`), () => {}).finally(rerender);
-  } catch (e) {
-    toast('授权失败：' + (e && e.message || e));
-    rerender();
-  }
-};
 
 /* 启动：按 hash 进入指定画面 */
 function boot() {
