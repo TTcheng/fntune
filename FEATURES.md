@@ -5,6 +5,8 @@
 > 判定依据：实机验证 + 源码核对（`client/net.js` 的 API 调用点、`src-tauri/src/api.rs` 的白名单）
 >
 > **2026-12-07 复核**：新增第九节「假实现与死开关清单」，逐条给出源码证据。原有各节编号保持不变。
+>
+> ⚠️ 本项目为**非官方**第三方客户端，与飞牛（fnOS）无隶属、授权或背书关系。第十节记录的是对**自有设备**的实测结果，接口没有公开文档、可能随时失效；使用与再分发前请自行确认合规性。
 
 ---
 
@@ -45,12 +47,12 @@
 ## 二、未实现 — 导航页（✅ 2026-12-07 全部完成）
 
 ### 1. 文件夹页 ✅ 已实现
-- **端点形状已逆向**：`GET /folder-view/list?parentPath=<绝对路径>&sort=title,asc` → `{folder:{name,path,itemCount,folders,tracks}}`
+- **端点形状已实测**：`GET /folder-view/list?parentPath=<绝对路径>&sort=title,asc` → `{folder:{name,path,itemCount,folders,tracks}}`
 - **根路径来源**：`GET /shared-library/list`（member 可读）
 - **现状**：目录树 + 上级导航 + 按目录列真实曲目
 
 ### 2. 收藏页 · 专辑 tab ✅ 已实现
-- **端点形状已逆向**：服务端只有**曲目级**收藏，没有「收藏的专辑」端点
+- **端点形状已实测**：服务端只有**曲目级**收藏，没有「收藏的专辑」端点
 - **现状**：专辑列表按收藏曲目的 `alId` 聚合（与官方客户端同一语义）；专辑详情的红心 = 收藏该专辑全部曲目
 
 ---
@@ -103,11 +105,11 @@
 
 | # | 功能 | 现状 | 服务端端点 |
 |---|---|---|---|
-| 25 | 刮削 / 校正元数据任务 | 未接入 | 刮削 / 校正的专用触发端点（未逆向到） |
+| 25 | 刮削 / 校正元数据任务 | 未接入 | 刮削 / 校正的专用触发端点（尚未找到） |
 | 26 | 用户管理 | mock（`/user/list` 已验可用，未接 UI） | `/user/list|create|edit|delete` |
 | 27 | 共享库管理 | 无 | `/shared-library/*` |
 | 28 | 下载到本地 | 未接入 | `/download/track/*` |
-| 29 | 歌词下载任务 | 未接入 | 歌词下载触发端点（未逆向到） |
+| 29 | 歌词下载任务 | 未接入 | 歌词下载触发端点（尚未找到） |
 | 30 | 服务器设置（转码 / 缓存 / 队列） | mock | `/settings/server`（已验可用） |
 
 > **写操作裁剪说明**：v1 只接了**歌单**这一类写操作（增删改 + 加曲目，均带失败回滚）。
@@ -287,7 +289,7 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 ---
 
-## 十、服务端接口备忘（逆向实测）
+## 十、服务端接口备忘（基于自有 NAS 实测）
 
 | 事项 | 结论 |
 |---|---|
@@ -305,7 +307,7 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 | **收藏写** | `POST /favorite-track/create\|delete` body 是 **`{trackGUID:"<单个 guid>"}`（单数）**。写成 `trackGuid`（小写 uid）服务端返回 `100001 unknown error` —— 收藏会静默失效。官方客户端同样只提供单数参数，没有批量端点 |
 | **播放历史清理** | `POST /play-history/delete` body 是 **`{trackGUIDs:["<guid>",…]}`（复数数组）**。服务端没有「清空全部」端点，要清空只能把当前列表的 guid 全传一次 |
 | **文件夹浏览** | `GET /folder-view/list?parentPath=<绝对路径>&sort=title,asc` → `{folder:{name,path,itemCount,folders:[{name,path,itemCount}],tracks:[曲目]}}`。`parentPath` 必须是服务端认可的路径：传空串 → `100002`，传 `/` 或非授权路径 → `100005` |
-| **音乐库根目录** | `GET /shared-library/list` → `{list:[{guid,name,path,…}]}`，`path` 即 folder-view 的根路径（如 `/vol2/1000/raid/media/music`）。**member 账号可读**；`GET /app-center/authed-dir/list` 与 `GET /settings/server` 是 admin only |
+| **音乐库根目录** | `GET /shared-library/list` → `{list:[{guid,name,path,…}]}`，`path` 即 folder-view 的根路径（如 `/vol1/media/music`）。**member 账号可读**；`GET /app-center/authed-dir/list` 与 `GET /settings/server` 是 admin only |
 | **歌单创建** | `POST /playlist/create` body `{name}` → `{guid,name,coverId,createdAt,updatedAt}`。加曲目 `POST /playlist/add-track {guid,trackGUIDs:[…]}` |
 | 详情参数名 | 专辑 `albumGUID`、歌手 `artistGUID`、歌单 `playlistGUID`、风格 `genreGUID`（**全部大写 GUID**） |
 | NAS OAuth | `GET /sys/config` → `data.nasOAuth.clientId`；`/signin?client_id=…&redirect_uri=…&app_name=brand.music` → 回调带 `code` → `POST /user/auth-login {code, deviceId}` |

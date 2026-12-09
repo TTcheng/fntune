@@ -71,7 +71,7 @@ function sidebarHTML() {
   <div class="sb-label">音乐</div>${nav(NAV_MAIN)}
   <div class="sb-label">工具<span class="ib" data-act="newpl" title="新建歌单">${ic('plus', 15)}</span></div>${nav(NAV_SYS)}
   <div class="sb-label">服务器</div>${nav(NAV_SRV)}
-  <div class="sb-user" data-act="usermenu"><div class="av">杰</div><div style="min-width:0"><div class="n">${esc(store.login.user)}</div><div class="r">NAS 管理员 · ${store.login.mode === 'nas' ? 'NAS 账号' : '独立账号'}</div></div><span class="ib" style="margin-left:auto">${ic('more', 16)}</span></div>`;
+  <div class="sb-user" data-act="usermenu"><div class="av">♪</div><div style="min-width:0"><div class="n">${esc(store.login.user)}</div><div class="r">NAS 管理员 · ${store.login.mode === 'nas' ? 'NAS 账号' : '独立账号'}</div></div><span class="ib" style="margin-left:auto">${ic('more', 16)}</span></div>`;
 }
 function playbarHTML() {
   const s = songById(store.now) || SONGS[0], p = Math.min(100, store.pos / s.d * 100);

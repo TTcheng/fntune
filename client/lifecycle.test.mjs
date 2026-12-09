@@ -494,14 +494,14 @@ test('library roots come from shared-library/list', async () => {
   const { fn } = harness(async (cmd, args) => {
     if (cmd === 'api') {
       seen.push(args.path);
-      return ok({ list: [{ guid: 's1', name: 'music', path: '/vol2/1000/raid/media/music' }] });
+      return ok({ list: [{ guid: 's1', name: 'music', path: '/vol1/media/music' }] });
     }
     return ok({});
   });
   const roots = await fn.libraryRoots();
   assert.deepEqual(seen, ['/shared-library/list']);
   assert.equal(roots.length, 1);
-  assert.equal(roots[0].path, '/vol2/1000/raid/media/music');
+  assert.equal(roots[0].path, '/vol1/media/music');
 });
 
 test('folder-view lists a directory and maps its tracks to the global song shape', async () => {
@@ -512,18 +512,18 @@ test('folder-view lists a directory and maps its tracks to the global song shape
       return ok({
         folder: {
           name: 'netease',
-          path: '/vol2/1000/raid/media/music/netease',
+          path: '/vol1/media/music/netease',
           itemCount: 390,
-          folders: [{ name: 'Adele', path: '/vol2/1000/raid/media/music/netease/Adele', itemCount: 2 }],
+          folders: [{ name: 'Adele', path: '/vol1/media/music/netease/Adele', itemCount: 2 }],
           tracks: [{ guid: 't1', title: 'Hello', duration: 295507, artists: [{ name: 'Adele' }], album: { guid: 'al1', name: '19' } }]
         }
       });
     }
     return ok({});
   });
-  const dir = await fn.folderView('/vol2/1000/raid/media/music/netease');
+  const dir = await fn.folderView('/vol1/media/music/netease');
   assert.equal(seen[0].path, '/folder-view/list');
-  assert.equal(seen[0].query.parentPath, '/vol2/1000/raid/media/music/netease');
+  assert.equal(seen[0].query.parentPath, '/vol1/media/music/netease');
   assert.equal(dir.name, 'netease');
   assert.equal(dir.folders.length, 1);
   assert.equal(dir.tracks.length, 1);

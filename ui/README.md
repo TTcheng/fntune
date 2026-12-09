@@ -16,7 +16,7 @@ ui/
 ├── prototype/         可交互原型 + 26 屏设计图
 │   ├── index.html     双击即开，无网络、无构建
 │   ├── app.js  data.js  screens.json
-│   ├── png/           26 张 2880×1800 + 00-overview.png 总览
+│   ├── png/           26 张 2880×1800 + 00-overview.png 总览（不入库，需本地渲染）
 │   └── README.md
 ├── icon/              应用图标源文件 icon.svg 与构建脚本
 ├── refs/              参考素材（iease 截图 / 飞牛 i18n / Web 端截图）
@@ -26,15 +26,13 @@ ui/
 ## 快速开始
 
 ```bash
-# 看设计图
-open ui/prototype/png/00-overview.png
-
 # 跑原型
 open ui/prototype/index.html          # 浏览器里直接打开
 
 # 重新渲染设计图（需 NAS 上有 playwright-core）
 cd ui/tools && npm i && npx playwright-core install chromium
-node render.mjs          # 26 屏 → prototype/png/
+node render.mjs          # 26 屏 → prototype/png/（需先渲染，png 不入库）
+open ui/prototype/png/00-overview.png   # 渲染后看总览图
 node audit.mjs           # 自检：越界元素 + 文字截断
 node smoke.mjs '["01-home-dark"]'   # 交互冒烟
 python3 overview.py      # 重建总览图

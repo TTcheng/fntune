@@ -1,10 +1,15 @@
-# FnTune · 飞牛音乐桌面客户端
+# FnTune · fnOS 音乐桌面客户端
 
-Windows 桌面客户端，连接局域网 fnOS 上的飞牛音乐服务（`trim.music`），浏览真实曲库并播放。
+> ⚠️ **本项目是非官方的第三方客户端**，与飞牛（fnOS）无隶属、授权或背书关系。
+> 「飞牛」「fnOS」「飞牛音乐」「trim.music」等名称、标识与素材的权利归其各自权利人所有。
+> 本项目不含任何厂商代码、账号或密钥；它只用一个**用户自己的账号**访问**用户自己的 NAS**。
+> 接口细节来自对自有设备的观察，可能随时失效 —— 使用与再分发前请先读[许可与合规](#许可与合规)。
+
+Windows 桌面客户端（Tauri 2 + Rust），连接局域网 fnOS 上的音乐服务（`trim.music`），浏览真实曲库并播放。
 
 基于 `ui/` 的定稿设计实现（26 屏视觉稿、设计令牌、交互规范）。
 
-> 📋 **完整功能清单与实现状态见 [FEATURES.md](FEATURES.md)** —— 已实现 29 项、未实现 27 项，另有第九节「假实现审计」与第十节逆向出的服务端接口备忘。
+> 📋 **完整功能清单与实现状态见 [FEATURES.md](FEATURES.md)** —— 已实现 29 项、未实现 27 项，另有第九节「假实现审计」与第十节的服务端接口备忘。
 > 设计规范见 [ui/DESIGN.md](ui/DESIGN.md)。
 
 ---
@@ -21,27 +26,29 @@ Windows 桌面客户端，连接局域网 fnOS 上的飞牛音乐服务（`trim.
 
 ```
 FnTune/
-├─ ui/                    # 设计稿（只读）：DESIGN.md / prototype / png / tools
-│  └─ icon/               # 应用图标源文件 icon.svg 与构建脚本；产物写到 src-tauri/icons/icon.ico
 ├─ client/                # 前端（零构建，静态文件）
 │  ├─ index.html          # 设计令牌 + 全部 CSS，从 ui/prototype 迁移
 │  ├─ app.js              # store + VIEWS[route]() + render()，从 ui/prototype 迁移
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
-│  └─ *.test.mjs          # 自检（node --test，51 用例；scroll/csp 需 Chromium）
-└─ src-tauri/
-   ├─ Cargo.toml  tauri.conf.json  build.rs
-   ├─ capabilities/default.json
-   ├─ icons/icon.ico
-   └─ src/
-      ├─ main.rs          # 装配、E2E 钩子（仅 debug）
-      ├─ api.rs           # probe/login/restore_session/logout/api + probe_report
-      ├─ store.rs         # session/device/playback/settings 四份原子写
-      ├─ secret.rs        # DPAPI 令牌加密
-      ├─ tls.rs           # 严格模式 + 指纹
-      ├─ oauth.rs         # NAS 账号 OAuth
-      ├─ smtc.rs          # 原生 SMTC（⚠ 未编译，见 FEATURES.md 9.3）
-      └─ media.rs         # fnmedia:// 协议代理（注入 token，透传 Range）
+│  ├─ vendor/             # hls.js 1.7.4（Apache-2.0，含许可声明）
+│  └─ *.test.mjs          # 自检（node --test，64 用例；部分需 Chromium）
+├─ src-tauri/
+│  ├─ Cargo.toml  tauri.conf.json  build.rs
+│  ├─ capabilities/default.json
+│  ├─ icons/icon.ico
+│  └─ src/
+│     ├─ main.rs          # 装配、E2E 钩子（仅 debug）
+│     ├─ api.rs           # probe/login/restore_session/logout/api + probe_report
+│     ├─ store.rs         # session/device/playback/settings 四份原子写
+│     ├─ secret.rs        # DPAPI 令牌加密
+│     ├─ tls.rs           # 严格模式 + 指纹
+│     ├─ oauth.rs         # NAS 账号 OAuth
+│     ├─ smtc.rs          # 原生 SMTC（⚠ 未编译，见 FEATURES.md 9.3）
+│     └─ media.rs         # fnmedia:// 协议代理（注入 token，透传 Range）
+├─ ui/                    # 设计稿（只读）：DESIGN.md / prototype / tools / icon
+├─ docs/                  # 设计文档
+└─ FEATURES.md  ARCHITECTURE_REVIEW.md  CHANGELOG.md
 ```
 
 ---
@@ -54,10 +61,12 @@ FnTune/
 |---|---|---|
 | Rust | stable-x86_64-pc-windows-msvc | `rustup default stable-x86_64-pc-windows-msvc` |
 | MSVC | VS 2022 Build Tools + C++ 工作负载 + Windows SDK | 链接 Rust 标准库所需 |
-| WebView2 | 158.0.4370.61 | Windows 11 自带；旧系统需装 Evergreen Runtime |
-| Node.js | 24+ | 仅用于 `tauri` CLI 与前端测试 |
+| WebView2 | Evergreen Runtime | Windows 11 自带；旧系统需装 Evergreen Runtime |
+| Node.js | 24+ | 仅用于前端测试与设计工具 |
 
-`RUSTUP_HOME` / `CARGO_HOME` / VS Build Tools 可放在任意卷（本项目放在 D 盘）。
+`RUSTUP_HOME` / `CARGO_HOME` / VS Build Tools 可装在任意位置 —— `dev.ps1` 与 `build.ps1` 会依次尝试
+`$env:CARGO_HOME` → `PATH` → `%USERPROFILE%\.cargo\bin` → `D:\Environment\cargo\bin`，
+VS 则查 `D:\Environment\VSBuildTools` 与默认安装目录。都不存在时请自行安装或改脚本里的候选路径。
 
 ### 开发
 
@@ -65,7 +74,7 @@ FnTune/
 .\dev.ps1            # 或双击 dev.cmd
 ```
 
-脚本自己找 cargo / rustup / MSVC，然后跑 `cargo tauri dev`：调试构建（本项目约 13s，
+脚本自己找 cargo / rustup / MSVC，然后跑 `cargo tauri dev`：调试构建（增量约 13s，
 release 打包约 2min），不写 `dist/`。`src-tauri/` 的改动会自动重编译重启；
 `client/` 的前端改动要重跑 `dev.ps1`（增量约 5s）。
 
@@ -82,13 +91,22 @@ release 打包约 2min），不写 `dist/`。`src-tauri/` 的改动会自动重�
 ```
 
 NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；日常改代码用 `dev.ps1`。
+**产物未做代码签名**，Windows SmartScreen 可能提示 —— 见[已知限制](#已知限制)。
 
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端（51 用例）
+node --test client/*.test.mjs       # 前端（64 用例）
 cd src-tauri && cargo test          # Rust（29 用例）
 ```
+
+部分前端用例需要 Chromium（`scroll` / `csp` / `ctxmenu` / `playbar` / `searchclear` / `foldertree`）：
+
+```bash
+cd ui/tools && npm install && npx playwright-core install chromium
+```
+
+缺浏览器时这些用例**自动跳过**；设置 `FNTUNE_REQUIRE_BROWSER=1` 可让缺浏览器直接报错（CI 用这个）。
 
 ---
 
@@ -125,9 +143,9 @@ WebView2 里的 `<audio>`/`<img>` 无法携带 Cookie，而 fnOS 的封面与音
 
 `ui/DESIGN.md` §9 要求「无外部资源、无构建」。`app.withGlobalTauri: true` 让静态页面直接拿到 `window.__TAURI__`，因此不需要 Vite/npm 依赖，UI 改动刷新即见。
 
-### 服务端接口要点（全部实测）
+### 服务端接口要点（基于自有 NAS 实测）
 
-完整备忘见 [FEATURES.md 第十节](FEATURES.md#十服务端接口备忘逆向实测)，此处只列最容易踩坑的两条：
+完整备忘见 [FEATURES.md 第十节](FEATURES.md#十服务端接口备忘基于自有-nas-实测)，此处只列最容易踩坑的两条：
 
 - **认证只有 `Cookie: music-token=<token>` 生效**，`Authorization: Bearer` / `?token=` 一律 `99999 INVALID TOKEN`。
 - **参数名区分大小写且有历史包袱**：`favorite-track/create` 要 `trackGUID`（单数），`play-history/delete` 要 `trackGUIDs`（复数数组），`lyric/list` 要 `trackGUID`。写错不报参数错，而是静默 `100001 unknown error`。
@@ -147,7 +165,7 @@ WebView2 里的 `<audio>`/`<img>` 无法携带 Cookie，而 fnOS 的封面与音
 | 队列落盘截断 200 首 | `net.js` 硬编码 | 全量落盘 |
 | 网格未虚拟化 | `vgrid` 只追加不回收 | 十万级曲库会卡 |
 | 自签证书默认不校验 | fnOS 使用自签证书（`CN=fnOS`） | 已实现严格模式（导入 `server.pem`）；自动 TOFU 未做 |
-| 未签名 exe | SmartScreen 会提示 | 代码签名 |
+| 未签名 exe | SmartScreen 会提示 | 代码签名（尚未进行） |
 
 ---
 
@@ -177,8 +195,27 @@ release 构建不含此逻辑（整个 setup 块被 `cfg(debug_assertions)` 剔�
 
 ## 许可与合规
 
-客户端基于对 fnOS Web 端与 Go 二进制的逆向分析调用私有 API，仅适用于用户自己的 NAS。使用与再分发前请自行确认合规性。
+本项目以 [Apache License 2.0](LICENSE) 发布。
 
-第三方依赖：
-- [hls.js](https://github.com/video-dev/hls.js) 1.7.4 — Apache-2.0，位于 `client/vendor/`（含 `HLS_LICENSE.txt`）
-  仅用于播放服务端转码出的 fMP4 HLS（DSD/DTS/APE 等浏览器无法直接解码的格式）。
+**关于接口**：客户端调用的是 fnOS 音乐服务的**私有 API**，这些接口的形状与参数名来自对**用户自己设备**的观察与实测（见 [FEATURES.md 第十节](FEATURES.md#十服务端接口备忘基于自有-nas-实测)），不含任何厂商代码、账号或密钥，也不绕过任何 DRM 或访问控制 —— 用户用自己的账号访问自己的数据。接口没有公开文档，可能随时变化或失效。
+
+**给使用者**：请自行确认所在地区与厂商条款下的使用与再分发合规性；本项目作者不对使用本客户端产生的任何后果负责。
+
+**商标**：「飞牛」「fnOS」「飞牛音乐」「trim.music」及相关标识归其权利人所有。本项目为非官方第三方客户端，与飞牛无隶属、授权或背书关系。
+
+**第三方组件**：见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（hls.js — Apache-2.0，随包分发；playwright-core — Apache-2.0，仅开发期；Rust 依赖树见 `src-tauri/Cargo.lock`）。
+
+**界面设计**：视觉与交互参考了 [ieaseMusic](https://github.com/) 的公开界面，代码与素材未直接取自其仓库。
+
+---
+
+## 参与
+
+| 文件 | 内容 |
+|---|---|
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、测试、代码约定、提 PR 流程 |
+| [SECURITY.md](SECURITY.md) | 漏洞报告渠道、本地凭据与数据的存放位置与保护方式 |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 行为准则 |
+| [CHANGELOG.md](CHANGELOG.md) | 更新日志 |
+
+CI：GitHub Actions 跑 Linux 前端（含 Chromium 回归）与 Windows Rust 两组，见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)。

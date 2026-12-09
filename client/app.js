@@ -1,4 +1,4 @@
-/* 飞牛音乐桌面客户端 · 交互原型（依赖 data.js；无外部资源、无构建） */
+/* FnTune 桌面客户端 · 交互原型（依赖 data.js；无外部资源、无构建） */
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const MODES = { seq: ['顺序播放', 'repeat'], loopall: ['列表循环', 'repeat'], loop1: ['单曲循环', 'repeat'], shuffle: ['随机播放', 'shuffle'] };
@@ -52,8 +52,8 @@ const navCount = id => ({ library: SONGS.length.toLocaleString(), albums: ALBUMS
 function titlebarHTML() {
   const type = store.serverConnectionType;
   return `
-  <img class="tb-icon" src="app-icon.svg" width="20" height="20" alt="" draggable="false" data-act="nav" data-arg="home" title="飞牛音乐">
-  <span class="tb-title" data-tauri-drag-region>飞牛音乐</span>
+  <img class="tb-icon" src="app-icon.svg" width="20" height="20" alt="" draggable="false" data-act="nav" data-arg="home" title="FnTune">
+  <span class="tb-title" data-tauri-drag-region>FnTune</span>
   <span class="tb-server" data-act="srv" title="服务器连接">${store.online ? '<span class="dot"></span>' : '<span class="dot" style="background:#ffb454;box-shadow:0 0 0 3px rgba(255,180,84,.18)"></span>'}${esc(store.serverName || 'fnOS')} · ${esc(store.conn)}${type ? ' · ' + esc(type) : ''}</span>
   <label class="tb-search" id="tbsearch">${ic('search', 15)}<input class="inp" id="q" placeholder="搜索歌曲、专辑、歌手、歌单" autocomplete="off" spellcheck="false"><span class="tb-clear hide" data-act="searchclear" title="清空搜索">${ic('x', 12)}</span><kbd>Ctrl F</kbd></label>
   <div class="tb-right">
@@ -111,7 +111,7 @@ function sidebarHTML() {
   <div class="sb-label">音乐</div>${nav(NAV_MAIN)}
   <div class="sb-label">工具<span class="ib" data-act="newpl" title="新建歌单">${ic('plus', 15)}</span></div>${nav(NAV_SYS)}
   <div class="sb-label">服务器</div>${nav(NAV_SRV)}
-  <div class="sb-user" data-act="usermenu"><div class="av">杰</div><div style="min-width:0"><div class="n">${esc(store.login.user)}</div><div class="r">NAS 管理员 · ${store.login.mode === 'nas' ? 'NAS 账号' : '独立账号'}</div></div><span class="ib" style="margin-left:auto">${ic('more', 16)}</span></div>`;
+  <div class="sb-user" data-act="usermenu"><div class="av">♪</div><div style="min-width:0"><div class="n">${esc(store.login.user)}</div><div class="r">NAS 管理员 · ${store.login.mode === 'nas' ? 'NAS 账号' : '独立账号'}</div></div><span class="ib" style="margin-left:auto">${ic('more', 16)}</span></div>`;
 }
 /* 当前曲目可能为空（生产环境启动时已清掉 mock 播放态）→ 用占位对象 */
 const NO_SONG = { id: '', t: '未在播放', a: '', al: '', d: 0, fmt: '', q: '', size: '', cue: false, coverId: null };
@@ -435,7 +435,7 @@ VIEWS.artist = () => {
         <div class="grid" style="grid-template-columns:repeat(2,1fr)">${albums.slice(0, 4).map(albumCell).join('')}</div></div>
     </div>`
     : tab === '专辑' ? `<div class="grid" style="grid-template-columns:repeat(5,1fr);margin-top:14px">${albums.map(albumCell).join('')}</div>`
-      : `<div class="card2" style="margin-top:14px;padding:18px 20px"><div style="font-size:13.5px;line-height:24px;color:var(--text-2)">${ar.name}，${ar.bio}。作品收录于飞牛音乐 NAS 音乐库，共 ${ar.albums} 张专辑、${ar.songs} 首歌曲。封面、歌词与艺人信息由刮削任务自动补全。</div></div>`}
+      : `<div class="card2" style="margin-top:14px;padding:18px 20px"><div style="font-size:13.5px;line-height:24px;color:var(--text-2)">${ar.name}，${ar.bio}。作品收录于 fnOS 音乐库，共 ${ar.albums} 张专辑、${ar.songs} 首歌曲。封面、歌词与艺人信息由刮削任务自动补全。</div></div>`}
   </div>
 </div>`;
 };
@@ -721,7 +721,7 @@ VIEWS.settings = () => {
     </div>`,
     关于: `
     <div class="card2" style="padding:18px 16px">
-      <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px"><span class="tb-logo" style="width:44px;height:44px;border-radius:12px">${ic('note', 22, 'stroke-width="2.2"')}</span><div><div style="font-size:16px;font-weight:600">飞牛音乐 桌面版</div><div style="font-size:12px;color:var(--text-3);margin-top:2px">版本 1.1.19 · Windows 11 · 设计原型</div></div></div>
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px"><span class="tb-logo" style="width:44px;height:44px;border-radius:12px">${ic('note', 22, 'stroke-width="2.2"')}</span><div><div style="font-size:16px;font-weight:600">FnTune 桌面版</div><div style="font-size:12px;color:var(--text-3);margin-top:2px">版本 1.1.19 · Windows 11 · 设计原型</div></div></div>
       ${row2('服务器', esc(store.serverName || 'fnOS') + ' · ' + esc(store.conn), btn('重新连接', 'refresh', 'sm', 'reconnect'))}
       ${row2('账号', esc(store.login.user) + ' · ' + (store.login.mode === 'nas' ? 'NAS 账号' : '独立音乐账号'), btn('切换账号', 'user', 'sm', 'login'))}
       ${row2('快捷键', '查看全部键盘操作', btn('查看', 'info', 'sm', 'shortcuts'))}
@@ -774,7 +774,7 @@ VIEWS.users = () => `
     ${store.users.map((u, i) => row2(`<span style="display:flex;align-items:center;gap:10px"><span class="av" style="width:30px;height:30px;font-size:13px">${u.n[0]}</span>${esc(u.n)}${u.on ? ' <span class="tag accent">当前</span>' : ''}</span>`, `${u.r} · ${u.t}`, `<span style="display:flex;gap:6px">${btn(u.on ? '已登录' : '切换', 'user', 'sm' + (u.on ? '' : ' primary'), 'switchuser', u.n)}${btn('权限', 'lock', 'sm', 'toast', '已打开 ' + u.n + ' 的权限设置')}</span>`)).join('')}
   </div>
   <div class="card2">
-    ${row2('独立音乐账号', '不依赖 NAS 账号，单独登录飞牛音乐', sw(true, 'toast', '已开启独立音乐账号'))}
+    ${row2('独立音乐账号', '不依赖 NAS 账号，单独登录音乐服务', sw(true, 'toast', '已开启独立音乐账号'))}
     ${row2('多设备同步', '收藏、歌单与播放位置跨设备同步', sw(true, 'toast', '已开启多设备同步'))}
   </div>
   </div>
@@ -961,10 +961,10 @@ function loginHTML() {
 <div class="login">
   <div class="art"><div class="cover">${coverSVG(ALBUMS[0]?.t || 'FnTune', ALBUMS[0]?.pal || PALS[0])}</div>
     <h2>你的音乐，<br>在 NAS 上，<br>在每一台设备上。</h2>
-    <p>飞牛音乐把 NAS 本地音乐、网盘与远程设备聚合为一个音乐库，自动刮削封面与歌词。</p>
+    <p>fnOS 音乐服务把 NAS 本地音乐、网盘与远程设备聚合为一个音乐库，自动刮削封面与歌词。</p>
     <div class="feats"><span>${ic('sparkle', 13)}自动刮削</span><span>${ic('cd', 13)}整轨 CUE</span><span>${ic('wave', 13)}DSD / Hi-Res</span><span>${ic('cloud', 13)}远程播放</span></div></div>
   <div class="form">
-    <div class="brand"><span class="tb-logo">${ic('note', 12, 'stroke-width="2.2"')}</span>飞牛音乐</div>
+    <div class="brand"><span class="tb-logo">${ic('note', 12, 'stroke-width="2.2"')}</span>FnTune</div>
     <h1>登录</h1><div class="sub">连接到你的飞牛 NAS 音乐服务</div>
     <div class="lbl">服务器地址</div>
     <label class="field"><span class="ic">${ic('globe', 16)}</span><input class="inp" data-login="addr" placeholder="nas.local:5667" value="${esc(l.addr)}" spellcheck="false"></label>
@@ -1735,7 +1735,7 @@ const ACT = {
   rerender: () => rerender(),
   win: a => {
     if (window.__winCtl) { window.__winCtl(a); return; }
-    if (a === 'close') { store.modal = { type: 'confirm', title: '退出飞牛音乐', text: '最小化到托盘后仍可继续播放。确定退出吗？', ok: '退出', onok: 'quit' }; rerender(); }
+    if (a === 'close') { store.modal = { type: 'confirm', title: '退出 FnTune', text: '最小化到托盘后仍可继续播放。确定退出吗？', ok: '退出', onok: 'quit' }; rerender(); }
     else if (a === 'max') { store.max = !store.max; rerender(); }
     else toast('最小化到托盘');
   },

@@ -2,6 +2,10 @@
 name = "fntune"
 version = "0.1.0"
 edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Unofficial desktop client for the fnOS music service"
+repository = "https://github.com/ttcheng/fntune"
 
 [build-dependencies]
 tauri-build = { version = "2", features = ["codegen"] }

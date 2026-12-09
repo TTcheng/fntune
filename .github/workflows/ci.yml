@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: 前端测试（Linux + Chromium）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # 浏览器回归用例需要 playwright-core 与 Chromium；
+      # FNTUNE_REQUIRE_BROWSER=1 让「浏览器缺失」变成失败而不是静默跳过。
+      - name: 安装 playwright-core
+        run: npm install --prefix ui/tools
+
+      - name: 安装 Chromium
+        run: npx --prefix ui/tools playwright-core install --with-deps chromium
+
+      - name: 前端测试
+        env:
+          FNTUNE_REQUIRE_BROWSER: "1"
+        run: node --test client/*.test.mjs
+
+  rust:
+    name: Rust 测试（Windows）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # 前端资源在编译期嵌入 exe，client/ 必须在位
+      - name: Rust 测试
+        run: cargo test --manifest-path src-tauri/Cargo.toml

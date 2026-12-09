@@ -1,0 +1,58 @@
+name: Bug 反馈
+description: 报告一个可复现的问题
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。**请勿在此粘贴真实凭据**（NAS 地址、账号、密码、music-token、完整的 guid）。
+        需要敏感信息时请按 [SECURITY.md](../SECURITY.md) 的方式私下提供。
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      placeholder: 0.1.0（应用内「设置 → 关于」可见）
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows 11
+        - Windows 10
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 实际发生了什么？
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 1. …  2. …  3. …
+      placeholder: |
+        1. 打开音乐库
+        2. 右键任意歌曲 → 更多 → 歌曲信息
+        3. 弹窗为空
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: |
+        `%APPDATA%\FnTune\probe.log` 的相关片段（请先删除其中的地址与账号）。
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已删除日志/截图中的地址、账号与令牌
+          required: true
