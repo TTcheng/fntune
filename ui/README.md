@@ -36,6 +36,8 @@ open ui/prototype/png/00-overview.png   # 渲染后看总览图
 node audit.mjs           # 自检：越界元素 + 文字截断
 node smoke.mjs '["01-home-dark"]'   # 交互冒烟
 python3 overview.py      # 重建总览图
+node screenshots.mjs     # 为 README 生成产品截图（真实实现，mock 数据）
+node demo.mjs            # 录制 README 顶部的演示动图（需 ffmpeg 转 gif）
 ```
 
 ## 范围

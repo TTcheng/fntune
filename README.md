@@ -1,24 +1,92 @@
 # FnTune · fnOS 音乐桌面客户端
 
+[![CI](https://github.com/ttcheng/fntune/actions/workflows/ci.yml/badge.svg)](https://github.com/ttcheng/fntune/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2B%2011-0078D4)](https://learn.microsoft.com/microsoft-edge/webview2/)
+
+<img src="docs/demo.gif" width="880" alt="FnTune 演示：曲库浏览、更多菜单、搜索、沉浸播放页">
+
+<p align="center"><sub>15 秒演示 · <a href="docs/demo.webm">webm 高清版</a>（素材取自原型 mock 数据）</sub></p>
+
+**直连你自己的 NAS 音乐服务，把整套曲库搬进一个 Windows 原生窗口。**
+不经过任何第三方音乐平台 —— 曲库、封面、歌词都留在你自己的机器上。
+
 > ⚠️ **本项目是非官方的第三方客户端**，与飞牛（fnOS）无隶属、授权或背书关系。
-> 「飞牛」「fnOS」「飞牛音乐」「trim.music」等名称、标识与素材的权利归其各自权利人所有。
+> 「飞牛」「fnOS」「飞牛音乐」「trim.music」等名称与标识归其各自权利人所有。
 > 本项目不含任何厂商代码、账号或密钥；它只用一个**用户自己的账号**访问**用户自己的 NAS**。
 > 接口细节来自对自有设备的观察，可能随时失效 —— 使用与再分发前请先读[许可与合规](#许可与合规)。
 
-Windows 桌面客户端（Tauri 2 + Rust），连接局域网 fnOS 上的音乐服务（`trim.music`），浏览真实曲库并播放。
+---
 
-基于 `ui/` 的定稿设计实现（26 屏视觉稿、设计令牌、交互规范）。
+## 为什么是 FnTune
 
-> 📋 **完整功能清单与实现状态见 [FEATURES.md](FEATURES.md)** —— 已实现 29 项、未实现 27 项，另有第九节「假实现审计」与第十节的服务端接口备忘。
-> 设计规范见 [ui/DESIGN.md](ui/DESIGN.md)。
+| | |
+|---|---|
+| **直连自己的 NAS** | 没有云端、没有订阅、没有账号市场。装上、填上 NAS 地址就能用；曲库与元数据一个字节都不外发。 |
+| **浏览器放不下的也能播** | DSD / DTS / APE 由服务端转成 fMP4 HLS，WebView2 里照样出声 —— 很多客户端到这一步就放弃了。 |
+| **整轨 CUE 自动拆曲** | 一个 `.cue` 整轨文件自动识别并拆成多首，专辑页直接列出每个分轨与时长。 |
+| **真·Hi-Res 标识** | 采样率 / 位深 / 码率取自服务端 `audioSpec`，24bit/192kHz、DSD64 一眼可见，不是自己编的。 |
+| **记得你上次听到哪** | 关掉再开回到上次那首、那个位置（保持暂停），连队列和音量一起恢复。 |
+| **令牌只留在本机** | 会话令牌用 Windows DPAPI 加密落盘，只有当前用户能解；WebView2 侧永远拿不到它。 |
+| **轻** | Tauri 2 + 零构建静态前端，不是 Electron：安装包 2.3 MB，冷启动快、内存小。 |
+| **也能按目录逛** | 除了曲库列表，直接按 NAS 上的真实目录树浏览音乐目录、逐级下钻。 |
 
 ---
 
-## 现状
+## 界面一览
 
-最小闭环已跑通并实机验证：连接 NAS（`https://<host>:5667`）→ 登录（独立音乐账号 / NAS 账号 OAuth）→ 浏览真实曲库（实测 2453 曲目 / 817 专辑 / 1142 歌手）→ 播放（含 DSD/DTS/APE 服务端转码）→ 歌词滚动 → 搜索 → 歌单与收藏读写 → 会话与播放状态持久化（令牌 DPAPI 加密）。
+| 音乐库 | 专辑 |
+|---|---|
+| ![音乐库](docs/screenshots/library.png) | ![专辑](docs/screenshots/albums.png) |
 
-逐项证据见 [FEATURES.md 第一节](FEATURES.md#一已实现并实机验证29-项)。
+| 沉浸播放页 | 歌曲「更多」菜单 |
+|---|---|
+| ![沉浸播放页](docs/screenshots/player.png) | ![更多菜单](docs/screenshots/more-menu.png) |
+
+| 文件夹目录树 | 搜索 |
+|---|---|
+| ![文件夹](docs/screenshots/folders.png) | ![搜索](docs/screenshots/search.png) |
+
+> 截图取自真实实现，曲目为原型 mock 数据；连接自己的 NAS 后即为真实曲库。
+> 重新生成：`cd ui/tools && node screenshots.mjs`。
+
+---
+
+## 功能一览
+
+完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 29 项 / 未实现 27 项，含假实现审计）。
+
+**连接与账号**　地址校验与归一化 · 独立音乐账号登录 · NAS 账号 OAuth 登录 · 会话持久化与自动恢复 · 令牌 DPAPI 加密
+
+**曲库浏览**　曲目 / 专辑 / 歌手 / 风格四类列表 · 真实封面（缺失时生成式兜底）· 专辑 / 歌手 / 风格详情 · 文件夹目录树 · 服务端搜索（四 tab + 关键词高亮 + 搜索历史）· 歌单
+
+**播放**　直连播放（Range / seek）· DSD / DTS / APE 服务端转码 HLS · 整轨 CUE 拆曲 · 歌词滚动（高亮 / 居中 / 点击跳转 / 偏移与字号）· 播放队列（增删 / 排序 / 清空）· 四种播放模式 · 播放状态持久化与恢复 · 沉浸播放页
+
+**写操作**　收藏（单曲 / 整专辑 / 批量）· 歌单增删改与曲目增删 · 播放历史清理
+
+**体验**　命令面板（`Ctrl+K`）· 快捷键 · 深色 / 浅色 + 5 套强调色 · 系统媒体控制（`navigator.mediaSession`）
+
+**工具**　音乐库管理（管理员可见）· NSIS 安装包 · 端到端自动化钩子（仅 debug 构建）
+
+**还没做的**（见 FEATURES.md）：均衡器 / 频谱 / 响度均衡的数值实现 · 托盘与最小化到托盘 · 原生 SMTC · 用户管理页 · 歌词翻译行 · 队列落盘全量化 · 网格虚拟化
+
+---
+
+## 快速开始
+
+```powershell
+git clone https://github.com/ttcheng/fntune.git
+cd fntune
+.\dev.ps1            # 自动找 cargo / rustup / MSVC，跑 cargo tauri dev
+```
+
+装好 [Rust](https://rustup.rs/)（stable-x86_64-pc-windows-msvc）、[VS 2022 Build Tools](https://visualstudio.microsoft.com/downloads/)（C++ 工作负载 + Windows SDK）和 WebView2（Windows 11 自带）即可。启动后在登录页填 NAS 地址（`nas.local:5667` 形式）与音乐账号。
+
+打包安装包：
+
+```powershell
+.\build.ps1          # release + NSIS → dist\FnTune_0.1.0_x64-setup.exe
+```
 
 ---
 
@@ -32,7 +100,7 @@ FnTune/
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
 │  ├─ vendor/             # hls.js 1.7.4（Apache-2.0，含许可声明）
-│  └─ *.test.mjs          # 自检（node --test，64 用例；部分需 Chromium）
+│  └─ *.test.mjs          # 自检（node --test，66 用例；部分需 Chromium）
 ├─ src-tauri/
 │  ├─ Cargo.toml  tauri.conf.json  build.rs
 │  ├─ capabilities/default.json
@@ -47,13 +115,13 @@ FnTune/
 │     ├─ smtc.rs          # 原生 SMTC（⚠ 未编译，见 FEATURES.md 9.3）
 │     └─ media.rs         # fnmedia:// 协议代理（注入 token，透传 Range）
 ├─ ui/                    # 设计稿（只读）：DESIGN.md / prototype / tools / icon
-├─ docs/                  # 设计文档
+├─ docs/                  # 截图与演示
 └─ FEATURES.md  ARCHITECTURE_REVIEW.md  CHANGELOG.md
 ```
 
 ---
 
-## 构建与运行
+## 构建与测试
 
 ### 前置
 
@@ -91,16 +159,16 @@ release 打包约 2min），不写 `dist/`。`src-tauri/` 的改动会自动重�
 ```
 
 NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；日常改代码用 `dev.ps1`。
-**产物未做代码签名**，Windows SmartScreen 可能提示 —— 见[已知限制](#已知限制)。
+安装包约 2.3 MB。**产物未做代码签名**，Windows SmartScreen 可能提示 —— 见[已知限制](#已知限制)。
 
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端（64 用例）
+node --test client/*.test.mjs       # 前端（66 用例）
 cd src-tauri && cargo test          # Rust（29 用例）
 ```
 
-部分前端用例需要 Chromium（`scroll` / `csp` / `ctxmenu` / `playbar` / `searchclear` / `foldertree`）：
+部分前端用例需要 Chromium（`scroll` / `csp` / `ctxmenu` / `ctxkinds` / `playbar` / `searchclear` / `foldertree`）：
 
 ```bash
 cd ui/tools && npm install && npx playwright-core install chromium
@@ -190,6 +258,14 @@ release 构建不含此逻辑（整个 setup 块被 `cfg(debug_assertions)` 剔�
 ### 诊断通道
 
 `invoke('probe_report', {msg})` 会把消息追加到 `%APPDATA%\FnTune\probe.log` 并输出到 stderr。前端未捕获异常、渲染失败、播放状态恢复已自动接入该通道。
+
+### 截图与演示
+
+```bash
+cd ui/tools
+node screenshots.mjs    # → docs/screenshots/*.png（README 用图）
+node demo.mjs           # → docs/demo.webm + docs/demo.gif（需 ffmpeg 转 gif）
+```
 
 ---
 
