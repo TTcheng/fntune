@@ -66,8 +66,14 @@ test('当前 CSP 确实会拦掉内联 onerror（说明为什么不能靠内联�
     await page.waitForTimeout(600);
     const hit = await page.evaluate(() => document.getElementById('i').dataset.hit === '1');
     assert.equal(hit, false, '内联 onerror 在当前 CSP 下不应执行');
-    assert.ok(errors.some(e => e.includes('Refused to execute inline event handler')),
-      '应能看到 CSP 拦截内联事件属性的报错');
+    // 报错文案随 Chromium 版本变过：
+    // 旧版 "Refused to execute inline event handler because it violates …"
+    // 新版（Chrome 150+）"Executing inline event handler violates … The action has been blocked."
+    // 所以只断言两个稳定成分，不锁死整句文案。
+    assert.ok(
+      errors.some(e => /inline event handler/i.test(e) && /Content Security Policy/i.test(e)),
+      '应能看到 CSP 拦截内联事件属性的报错，实际收到：' + JSON.stringify(errors)
+    );
   } finally {
     await browser.close();
   }
