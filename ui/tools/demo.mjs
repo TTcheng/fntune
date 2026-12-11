@@ -1,10 +1,13 @@
-/* demo.mjs — 录制 README 顶部的演示动图
+/* demo.mjs — 录制演示动图（docs/demo.webm + 可移植的 docs/demo.gif）
  *
  * 用法（在 ui/tools/ 下）：
  *   npm install && npx playwright-core install chromium
  *   node demo.mjs            # → ../../docs/demo.webm + ../../docs/demo.gif
  *
  * 需要 ffmpeg（用于 webm → gif）。没有 ffmpeg 时只产出 webm。
+ *
+ * 注：README 顶部改用静态截图 + webm 链接了 —— GIF 只有 256 色，在 880px 宽度下
+ * 怎么调都比不过 PNG；demo.gif 留着给不支持 webm 的地方用。
  */
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
