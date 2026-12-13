@@ -42,7 +42,7 @@
 | **系统媒体控制** | `navigator.mediaSession`（metadata / playbackState / 位置 / 播放键动作绑定） |
 | **音乐库管理** | `/app-center/authed-dir/list` + `/sub/list?parent=` 子目录浏览（**仅 admin 可见**，member 显示"仅管理员账号可见"提示） |
 | 播放位置预载（不自动出声） | `load()` + `loadedmetadata` 后 seek，仅取元数据 |
-| 打包（NSIS 安装包） | `FnTune_0.1.0_x64-setup.exe` 2.31 MB；`fntune.exe` 9.61 MB（含 hls.js）。⚠ 2026-12-13：0.1.1 的体积待 CI 产出后回填 |
+| 打包（NSIS 安装包） | `FnTune_0.1.1_x64-setup.exe` 2.46 MB（2 579 233 字节）；v0.1.0 为 2.31 MB |
 | 端到端自动化钩子 | 仅 debug 构建（`FT_E2E_*` 驱动真实登录 + 转码 + 第二批自检） |
 
 ## 二、未实现 — 导航页（✅ 2026-12-07 全部完成）
