@@ -1,6 +1,6 @@
 # FnTune 功能清单与实现状态
 
-> 快照日期：2026-12-07 · 对应版本：`v0.1.0`（`FnTune_0.1.0_x64-setup.exe`）
+> 快照日期：2026-12-13 · 对应版本：`v0.1.1`
 > 服务端基线：fnOS `trim.music` v1.1.19 / `mediasrv` 0.8.46
 > 判定依据：实机验证 + 源码核对（`client/net.js` 的 API 调用点、`src-tauri/src/api.rs` 的白名单）
 >
@@ -11,6 +11,8 @@
 ---
 
 ## 一、已实现并实机验证（28 项）
+
+> 另有 4 项已实现但尚未在真实 NAS 上验证：频谱可视化、均衡器、响度均衡、自动更新检测（见第三 / 四节）。
 
 | 功能 | 验证证据 |
 |---|---|
@@ -40,7 +42,7 @@
 | **系统媒体控制** | `navigator.mediaSession`（metadata / playbackState / 位置 / 播放键动作绑定） |
 | **音乐库管理** | `/app-center/authed-dir/list` + `/sub/list?parent=` 子目录浏览（**仅 admin 可见**，member 显示"仅管理员账号可见"提示） |
 | 播放位置预载（不自动出声） | `load()` + `loadedmetadata` 后 seek，仅取元数据 |
-| 打包（NSIS 安装包） | `FnTune_0.1.0_x64-setup.exe` 2.31 MB；`fntune.exe` 9.61 MB（含 hls.js） |
+| 打包（NSIS 安装包） | `FnTune_0.1.0_x64-setup.exe` 2.31 MB；`fntune.exe` 9.61 MB（含 hls.js）。⚠ 2026-12-13：0.1.1 的体积待 CI 产出后回填 |
 | 端到端自动化钩子 | 仅 debug 构建（`FT_E2E_*` 驱动真实登录 + 转码 + 第二批自检） |
 
 ## 二、未实现 — 导航页（✅ 2026-12-07 全部完成）
@@ -56,19 +58,33 @@
 
 ---
 
-## 三、未实现 — 播放器（4 项）
+## 三、未实现 — 播放器（1 项）
 
 > 频谱 / 均衡器 / 响度均衡这三项的**代码证据**见[第九节 9.1 死开关](#91-死开关--设置项有控件无任何读取方)，此处只写「要做什么」。
 
-### 3. 频谱可视化
-- **缺**：WebAudio `AnalyserNode` + `AudioContext` 实时取频段
-- **备注**：需把 `<audio>` 接到 `MediaElementAudioSourceNode`（跨域需 CORS，fnmedia 代理已放行）
+### 3. 频谱可视化 ✅ 已实现（2026-12-12）
+- **实现**：WebAudio `AnalyserNode`（fftSize 2048）+ `MediaElementAudioSourceNode`。
+  链路：`audio → EQ×10 → DynamicsCompressor → Gain → Analyser → destination`（`client/net.js` 的 WebAudio 图）。
+- **取数**：`getByteFrequencyData` → 按 30Hz–16kHz 对数分箱成 32 根条（0–1），`FN.spectrum(32)`。
+- **CORS**：`<audio>` 设 `crossOrigin='anonymous'`；fnmedia 代理的响应已带 `Access-Control-Allow-Origin: *`，
+  否则 `MediaElementSource` 只会输出静音。
+- **样式**：`常规 / 点阵 / 彩色波形 / 彩色分段 / 跟随背景` 五种映射到 `.spectrum.sp-*` class；
+  `频谱配色`（跟随主题色 / 跟随封面 / 单色）写进 `--spec-c1/--spec-c2` CSS 变量。**两个死开关已接线**。
+- **诚实降级**：没有分析器时（未播放 / 建图失败）画静止基线，不编造动画数据。
+- **安全约束**：`MediaElementSource` 只能建一次，且创建后 `<audio>` 的声音全部走图 ——
+  所以建图失败就完全不建（宁可没效果，不能没声音）。`enableGraph` 并发调用复用同一个 Promise。
+- 回归：`client/audio.test.mjs`（6 例）、`client/spectrum.test.mjs`（3 例，Chromium）。
 
-### 4. 均衡器
-- **缺**：WebAudio `BiquadFilterNode` × 10 段（31Hz–16kHz）真实接入
+### 4. 均衡器 ✅ 已实现（2026-12-12）
+- **实现**：WebAudio `BiquadFilterNode` × 10 段（31Hz / 62 / 125 / 250 / 500 / 1k / 2k / 4k / 8k / 16k，
+  `type='peaking'`，Q=1.1），增益直接取 `store.set.eqBands`（±12 dB）。
+- **接线**：预设切换、拖动滑块、播放条上的开关、设置页开关都调 `syncEq()` 推给图。
+- 拖动时实时生效（不等重绘完成）。
 
-### 5. 响度均衡 / 音频增强
-- **缺**：`set-audio-enhancement` 命令或 `DynamicsCompressorNode`
+### 5. 响度均衡 / 音频增强 ✅ 已实现（2026-12-12）
+- **实现**：`DynamicsCompressorNode`（阈值 -26dB / 比率 12:1 / knee 24 / attack 4ms / release 250ms）
+  + 主增益补偿 1.6×，近似 EBU R128 的压平效果。
+- 关闭时还原为原始参数（阈值 0 / 比率 1 / 增益 1）。
 
 ### 6. 歌词翻译行
 - **现状**：翻译开关存在，但服务端翻译是独立 `source:2` 条目，按时间轴对齐后仅在有值时显示
@@ -76,7 +92,7 @@
 
 ---
 
-## 四、未实现 — 系统集成（6 项）
+## 四、未实现 — 系统集成（5 项）
 
 | # | 功能 | 缺什么 |
 |---|---|---|
@@ -84,9 +100,8 @@
 | 8 | 媒体键（播放 / 上一首） | 依赖 #7 的透传；`navigator.mediaSession.setActionHandler` 已绑定，需确认系统键能触发 |
 | 9 | 托盘驻留 + 最小化到托盘 | 原型写的是"最小化到托盘"，实际是关窗；需 `tauri-plugin-tray-icon` |
 | 10 | 任务栏跳转列表 | 需 Windows `JumpList` |
-| 11 | 自动更新 | 需 `tauri-plugin-updater` + 更新服务器 |
+| 11 | 自动更新 | ✅ **已实现（检测 + 打开下载页）** | 查 GitHub Releases（`src-tauri/src/update.rs`），版本比较与链接白名单在 `update_core.rs`；**不做静默安装**（未签名的包自动替换风险太大），由用户自己下载安装 |
 | 12 | 代码签名 | 未签名，SmartScreen 会拦截安装包 |
-
 ---
 
 ## 五、未实现 — 连接与账号（4 项）
@@ -193,9 +208,11 @@
 
 | 设置项 | 位置 | 证据 |
 |---|---|---|
-| 频谱可视化 | `client/app.js:714` | `Math.sin` 造动画；全项目 `AnalyserNode` 0 命中 |
-| 均衡器 10 段 | `client/app.js:613` | 只改 `store.set.eqBands` 数字；`AudioContext`/`BiquadFilter` 0 命中 |
-| 响度均衡 | `client/app.js:609` | `store.set.loudness` 无读取方 |
+| 频谱可视化 | `client/app.js:714` | ✅ **2026-12-12 已修**：原是 `Math.sin` 造动画；全项目 `AnalyserNode` 0 命中。现接 WebAudio `AnalyserNode`（见第三节 3） |
+| 均衡器 10 段 | `client/app.js:613` | ✅ **2026-12-12 已修**：原只改 `store.set.eqBands` 数字；`AudioContext`/`BiquadFilter` 0 命中。现接 10 段 `BiquadFilterNode` |
+| 响度均衡 | `client/app.js:609` | ✅ **2026-12-12 已修**：原 `store.set.loudness` 无读取方。现接 `DynamicsCompressorNode` + 主增益补偿 |
+| 频谱配色 | `client/app.js:600` | ✅ **2026-12-12 已修**：原无读取方；现写进 `--spec-c1/--spec-c2` |
+| 音频频谱（样式） | `client/app.js:694` | ✅ **2026-12-12 已修**：原无读取方；现映射到 `.spectrum.sp-*` class |
 | 转码格式 | `client/app.js:606` | `store.set.trans` 无读取方；转码请求写死 `{codec:'flac', bitrate:256}`（`client/net.js` 的 `startTranscode`） |
 | 播放音质 | `client/app.js:93` | `store.set.quality` 仅用于顶栏文字展示，不影响请求 |
 | 自动缓存 / 网络切换 | `client/app.js:607` | `autoCache`/`cache` 无读取方 |
@@ -205,7 +222,7 @@
 | 主题「跟随系统」 | `client/app.js:1257` | 只弹 toast；CSS 无 `data-theme=auto`，未接 `prefers-color-scheme` |
 | 服务器「转码上限」 | `client/app.js:699` | `store.set.bitrate` 无读取方（同上，转码写死 256） |
 | 服务器「缓存目录 / 清理」 | `client/app.js:700` | 纯 `toast` 假反馈 |
-| 检查更新 | `client/app.js:633` | 纯 `toast` |
+| 检查更新 | `client/app.js:633` | ✅ **2026-12-12 已修**：原是纯 `toast`（弹一句「已是最新版本 1.1.19」就完事）。现在真的查 GitHub Releases（Rust 侧 `update_check`），有新版本就显示「下载」按钮 |
 | 「复制文件名」 | `client/app.js:816` | ✅ **2026-12-09 已修**：原是纯 `toast`（弹一句「已复制 xxx.flac」就完事，后缀还写死 `.flac`）。现在走 `FN.copyText()`（`document.execCommand('copy')` 同步执行、失败再退 `navigator.clipboard`），文件名取服务端 `audioSpec.path` 的真实文件名，取不到才用「标题 + 容器后缀」推导 |
 | 用户「权限」按钮 | `client/app.js:679` | 纯 `toast` |
 
@@ -250,7 +267,7 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 |---|---|
 | 原生 SMTC | `src-tauri/src/smtc.rs`（147 行）存在，但 `main.rs` **无 `mod smtc;`**，`Cargo.toml` 的 `windows` 依赖被注释 → **整个文件从未编译** |
 | 托盘 / 最小化到托盘 | `tauri-plugin-tray-icon` 未引入；`client/app.js:1533` 只弹「最小化到托盘」toast |
-| 任务栏 JumpList / 自动更新 / 代码签名 | 无依赖、无配置 |
+| 任务栏 JumpList / 代码签名 | 无依赖、无配置 |
 | mDNS 发现 / 多服务器切换 / 访问码 / 单实例锁 / 深链解析 / 日志面板 / 多语言 | 无实现（自定义协议已随 NAS OAuth 移除，未做深链解析） |
 
 ### 9.4 工程缺口
@@ -319,14 +336,14 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 | 测试 | 位置 | 数量 |
 |---|---|---|
-| Rust 单元测试 | `src-tauri/src/{api,media,tls,secret,store}.rs` | 26（SHA-256 向量、地址归一化、地址拒绝、路径白名单、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移等） |
-| 前端纯函数测试 | `client/{net,config,lifecycle,playbar}.test.mjs` | 51（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2 等） |
-| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,ctxkinds,playbar,searchclear,foldertree,login}.test.mjs` | 16（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；**五种右键菜单都能弹出（用户 / 专辑 / 歌手 / 歌单 / 歌曲）×2**；音量悬停数值与播放条溢出；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**；**登录页只剩地址 + 用户名 + 密码**） |
+| Rust 单元测试 | `src-tauri/src/{api,media,tls,secret,store,update_core}.rs` | 30（SHA-256 向量、地址归一化、地址拒绝、路径白名单、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移、**版本比较 ×4、发布页链接白名单**等） |
+| 前端纯函数测试 | `client/{net,config,lifecycle,playbar,audio}.test.mjs` | 57（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2、**WebAudio 图：建图成功 / 均衡器增益 / 响度参数 / 频谱分箱 / 无分析器返回 null / 建图失败不静音** 等） |
+| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,ctxkinds,playbar,searchclear,foldertree,login,spectrum,audiosettings,update}.test.mjs` | 28（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；**五种右键菜单都能弹出（用户 / 专辑 / 歌手 / 歌单 / 歌曲）×2**；音量悬停数值与播放条溢出；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**；**登录页只剩地址 + 用户名 + 密码**；**频谱条真的画出 + 样式与配色生效 + 无分析器时是基线**；**拖动 EQ 滑块 / 切预设 / 开关都会推给图**；**检查更新真的调后端 + 有更新才显示下载按钮 + 24 小时节流**） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
 
-> 前端测试运行：`node --test client/*.test.mjs`（当前 67 项全通过；浏览器用例缺 Chromium 时自动跳过）。
-> Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境；CI 的 Windows job 每次都会跑，26 项）。
+> 前端测试运行：`node --test client/*.test.mjs`（当前 85 项全通过；浏览器用例缺 Chromium 时自动跳过）。
+> Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境；CI 的 Windows job 每次都会跑，30 项）。
 
 ### 开发注意
 

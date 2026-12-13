@@ -40,6 +40,8 @@ const store = {
   // 钻取子目录时祖先链留在树上，切页回来也不塌
   folderNodes: {}, folderExpanded: new Set(),
   login: { addr: '', user: '', pass: '' },
+  // 自动更新：{ state: 'idle'|'checking'|'ok'|'error', latest, url, notes, hasUpdate }
+  appVersion: '', update: { state: 'idle' },
   users: USERS.map(u => ({ n: u[0], r: u[1], t: u[2], on: u[0] === 'demo' }))
 };
 
@@ -694,8 +696,7 @@ VIEWS.settings = () => {
       ${row2('音频频谱', '播放页底部频谱样式', seg(['常规', '点阵', '彩色波形', '彩色分段', '跟随背景'], s.spectrum, 'setopt:spectrum'))}
       ${row2('频谱配色', '频谱条颜色来源', seg(['跟随主题色', '跟随封面', '单色'], s.specColor, 'setopt:specColor'))}
       ${row2('界面语言', '重启后生效', seg(['简体中文', '繁體中文', 'English'], s.lang, 'setopt:lang'))}
-    </div>`,
-    播放: `
+    </div>`,    播放: `
     <div class="card2">
       ${row2('播放音质', '网络较差时自动降级', seg(['原档', '高品质', '标准'], s.quality, 'setopt:quality'))}
       ${row2('转码格式', '服务器端转码输出', seg(['FLAC', 'AAC', 'MP3'], s.trans, 'setopt:trans'))}
@@ -721,11 +722,11 @@ VIEWS.settings = () => {
     </div>`,
     关于: `
     <div class="card2" style="padding:18px 16px">
-      <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px"><span class="tb-logo" style="width:44px;height:44px;border-radius:12px">${ic('note', 22, 'stroke-width="2.2"')}</span><div><div style="font-size:16px;font-weight:600">FnTune 桌面版</div><div style="font-size:12px;color:var(--text-3);margin-top:2px">版本 1.1.19 · Windows 11 · 设计原型</div></div></div>
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px"><span class="tb-logo" style="width:44px;height:44px;border-radius:12px">${ic('note', 22, 'stroke-width="2.2"')}</span><div><div style="font-size:16px;font-weight:600">FnTune 桌面版</div><div style="font-size:12px;color:var(--text-3);margin-top:2px">版本 ${esc(store.appVersion || '0.1.0')} · Windows 11</div></div></div>
       ${row2('服务器', esc(store.serverName || 'fnOS') + ' · ' + esc(store.conn), btn('重新连接', 'refresh', 'sm', 'reconnect'))}
       ${row2('账号', esc(store.login.user) + ' · 独立音乐账号', btn('切换账号', 'user', 'sm', 'login'))}
       ${row2('快捷键', '查看全部键盘操作', btn('查看', 'info', 'sm', 'shortcuts'))}
-      ${row2('检查更新', '已是最新版本', btn('检查', 'refresh', 'sm', 'toast', '已是最新版本 1.1.19'))}
+      ${row2('检查更新', updateStatusText(), updateStatusAction())}
     </div>`
   }[tab];
   return `
@@ -805,7 +806,7 @@ function immersiveHTML() {
   const trans = L.trans && L.trans.length ? L.trans : LYRICS_EN;
   let cur = -1; rows.forEach((l, i) => { if (pos >= l[0]) cur = i; });
   store.lrcIdx = cur;
-  const bars = Array.from({ length: 28 }, (_, i) => 6 + ((hash(s.t + i) % 5) * 3) + (store.playing ? Math.round(Math.abs(Math.sin((store.pos + i * 3) / 5)) * 14) : 0));
+  const bars = spectrumBars();
   return `
 <div class="imm">
   <div class="bgc"><div class="cover">${coverSVG(s.al, palOf(s))}</div></div><div class="veil"></div>
@@ -843,7 +844,7 @@ function immersiveHTML() {
         <span class="ib" data-act="next" title="下一首">${ic('next', 20)}</span>
         <span class="ib${store.mode === 'loop1' || store.mode === 'loopall' ? ' on' : ''}" data-act="mode" data-arg="repeat" title="${MODES[store.mode][1]}">${ic('repeat', 20)}</span>
       </div>
-      <div style="width:420px;flex:none;display:flex;justify-content:flex-end"><div class="spectrum">${bars.map(h => `<i style="height:${h}px"></i>`).join('')}</div></div>
+      <div style="width:420px;flex:none;display:flex;justify-content:flex-end"><div class="spectrum ${spectrumStyle()}" style="${spectrumVars()}">${bars}</div></div>
     </div>
     <div class="prog"><span class="num" data-live="pos">${mmss(store.pos)}</span><div class="bar" data-seek="pos"><i style="width:${s.d ? store.pos / s.d * 100 : 0}%"></i><b style="left:${s.d ? store.pos / s.d * 100 : 0}%"></b></div><span class="num" data-live="dur">${mmss(s.d)}</span></div>
   </div>
@@ -1007,6 +1008,107 @@ function modalHTML() {
 
 const toastHTML = () => store.toast ? `<div class="toast">${ic('check', 15)}<span>${esc(store.toast.text)}</span>${store.toast.act ? `<span class="btn sm ghost" data-act="${store.toast.act}" data-arg="${esc(store.toast.arg || '')}">${store.toast.actText}</span>` : ''}</div>` : '';
 const hintHTML = () => store.hint ? `<div class="hintbar">${ic('info', 16)}<span>${esc(store.hint.text)}</span>${store.hint.act ? `<span class="btn sm" data-act="${store.hint.act}" data-arg="${esc(store.hint.arg || '')}">${store.hint.actText}</span>` : ''}<span class="ib" style="width:24px;height:24px" data-act="hintclose">${ic('x', 14)}</span></div>` : '';
+
+/* ============ 音频处理（均衡器 / 响度均衡 / 频谱） ============
+   真实实现全在 net.js 的 WebAudio 图里；这里只负责「把设置推过去」。
+   图只能建一次：MediaElementSource 建成后 <audio> 的声音全部走图，
+   所以建图前先确认 AudioContext 能 running；建不了就完全不建（宁可没效果，
+   也不能没声音）。 */
+function syncEq() {
+  const s = store.set;
+  if (!FN.graphReady()) {
+    /* 原型环境（无 Tauri）建不了图，也不必建 —— 但设置本身要落盘 */
+    if (!FN.hasTauri) return;
+    FN.enableGraph().then(ok => {
+      if (!ok) return;
+      FN.setEq(s.eqBands, s.eq);
+      FN.setLoudness(s.loudness);
+    });
+    return;
+  }
+  FN.setEq(s.eqBands, s.eq);
+  FN.setLoudness(s.loudness);
+}
+
+/* ============ 频谱可视化 ============
+   真实数据：WebAudio 分析器（FN.spectrum）给出的频段能量 0–1。
+   没有分析器时：桌面端画一条静止基线（不编造动画），原型端保留装饰动画。 */
+const SPEC_BARS = 32;
+function spectrumStyle() {
+  const m = { '常规': 'sp-bar', '点阵': 'sp-dot', '彩色波形': 'sp-wave', '彩色分段': 'sp-seg', '跟随背景': 'sp-bg' };
+  return m[store.set.spectrum] || 'sp-bar';
+}
+/* 频谱配色：写进 CSS 变量（--spec-c1/--spec-c2），由样式表决定怎么用 */
+function spectrumColors() {
+  const s = songById(store.now) || SONGS[0] || NO_SONG;
+  const c = store.set.specColor;
+  if (c === '单色') return ['var(--text-3)', 'var(--text-2)'];
+  if (c === '跟随封面') { const p = palOf(s); return [p[1], p[0]]; }
+  return ['var(--accent-2)', 'var(--accent)'];
+}
+function spectrumVars() {
+  const [c1, c2] = spectrumColors();
+  return `--spec-c1:${c1};--spec-c2:${c2}`;
+}
+function spectrumBars() {
+  const data = FN.spectrum(SPEC_BARS);
+  if (!data) {
+    // 无分析器：桌面端画基线（诚实），原型端保留装饰动画
+    const idle = !FN.hasTauri;
+    return Array.from({ length: SPEC_BARS }, (_, i) => {
+      const h = idle ? 6 + ((hash(i + 'x') % 5) * 3) + Math.round(Math.abs(Math.sin((store.pos + i * 3) / 5)) * 14) : 2;
+      return `<i style="height:${h}px"></i>`;
+    }).join('');
+  }
+  const max = 34;
+  return data.map(v => `<i style="height:${Math.max(2, Math.round(Math.pow(v, 0.72) * max))}px"></i>`).join('');
+}
+function paintSpectrum() {
+  const box = document.querySelector('#win .spectrum');
+  if (!box) return;
+  const bars = box.querySelectorAll('i');
+  const data = FN.spectrum(SPEC_BARS);
+  if (!data) return;
+  for (let i = 0; i < bars.length && i < data.length; i++) {
+    bars[i].style.height = Math.max(2, Math.round(Math.pow(data[i], 0.72) * 34)) + 'px';
+  }
+}
+let specRaf = 0;
+/* 只有沉浸播放页开着时才跑 rAF —— 平时不占主线程 */
+function spectrumLoop() {
+  if (store.overlay !== 'player') { specRaf = 0; return; }
+  paintSpectrum();
+  specRaf = requestAnimationFrame(spectrumLoop);
+}
+function startSpectrumLoop() {
+  if (specRaf) return;
+  specRaf = requestAnimationFrame(spectrumLoop);
+}
+
+/* ============ 自动更新检测 ============
+   Rust 侧查 GitHub Releases 并比较版本；这里只负责展示与打开下载页。
+   不做静默安装 —— 未签名的安装包自动替换风险太大（SmartScreen、企业环境）。 */
+function updateStatusText() {
+  const u = store.update;
+  if (u.state === 'checking') return '正在检查…';
+  if (u.state === 'error') return '检查失败：' + (u.error || '无法访问更新服务');
+  if (u.state === 'ok') {
+    return u.hasUpdate
+      ? `发现新版本 ${u.latest}（当前 ${u.current}）`
+      : `已是最新版本 ${u.current}`;
+  }
+  return '检查 GitHub 上的最新发布';
+}
+function updateStatusAction() {
+  const u = store.update;
+  if (u.state === 'checking') return `<span class="tag">检查中</span>`;
+  if (u.state === 'ok' && u.hasUpdate) {
+    return btn('下载 ' + u.latest, 'download', 'sm primary', 'updateopen');
+  }
+  if (u.state === 'ok') return btn('重新检查', 'refresh', 'sm', 'updatecheck');
+  if (u.state === 'error') return btn('重试', 'refresh', 'sm', 'updatecheck');
+  return btn('检查', 'refresh', 'sm', 'updatecheck');
+}
 
 /* ============ 路由与渲染 ============ */
 const NAV_OF = { home: 'home', library: 'library', albums: 'albums', album: 'albums', artists: 'artists', artist: 'artists', genres: 'genres', genre: 'genres', folders: 'folders', favorites: 'favorites', playlists: 'playlists', playlist: 'playlists', recent: 'recent', search: 'search', settings: 'settings', musicset: 'musicset', users: 'users', srvset: 'srvset' };
@@ -1283,7 +1385,7 @@ const ACT = {
     go('playlist', { id: p.id });
     if (FN.hasTauri) loadDetail('playlist', p.id);
   },
-  overlay: a => { store.overlay = store.overlay === a ? null : a; store.ctx = null; rerender(); if (a === 'player') { loadLyricsFor(store.now); setTimeout(updateLyricHighlight, 60); } },
+  overlay: a => { store.overlay = store.overlay === a ? null : a; store.ctx = null; rerender(); if (a === 'player') { loadLyricsFor(store.now); setTimeout(updateLyricHighlight, 60); startSpectrumLoop(); } },
   closeoverlay: () => { store.overlay = null; store.modal = null; rerender(); },
   scrim: () => { store.overlay = null; store.modal = null; store.ctx = null; rerender(); },
   playtoggle: () => {
@@ -1310,7 +1412,7 @@ const ACT = {
     toast('播放模式：' + MODES[store.mode][0]); FN.scheduleSave(); rerender();
   },
   mute: () => { store.mute = !store.mute; if (FN.hasTauri) FN.volumeReal(store.vol, store.mute); FN.scheduleSave(); rerender(); },
-  eqtoggle: () => { store.set.eq = !store.set.eq; toast(store.set.eq ? '均衡器已开启' : '均衡器已关闭'); rerender(); },
+  eqtoggle: () => { store.set.eq = !store.set.eq; syncEq(); toast(store.set.eq ? '均衡器已开启' : '均衡器已关闭'); rerender(); },
   seek: a => { store.pos = +a; store.playing = true; if (FN.hasTauri) FN.seekReal(a); FN.scheduleSave(); rerender(); },
   fav: a => {
     const on = store.favs.has(a);
@@ -1434,7 +1536,11 @@ const ACT = {
   accent: () => { const k = ACCENTS.map(a => a[0]), i = k.indexOf(store.accent); store.accent = k[(i + 1) % k.length]; rerender(); },
   setaccent: a => { store.accent = a; rerender(); },
   settheme: a => { store.set.theme = { 暗色: 'dark', 亮色: 'light', 跟随系统: 'auto' }[a]; if (a !== '跟随系统') store.theme = store.set.theme; else toast('已跟随系统主题'); rerender(); },
-  toggle: a => { store.set[a] = !store.set[a]; rerender(); },
+  toggle: a => {
+    store.set[a] = !store.set[a];
+    if (a === 'eq' || a === 'loudness') syncEq();
+    rerender();
+  },
   setopt: a => {
     const [k, v] = a.split(':');
     if (k === 'autoCache') store.set.autoCache = v === '关闭' ? 0 : parseInt(v);
@@ -1444,8 +1550,8 @@ const ACT = {
     rerender();
   },
   settab: a => { store.set.tab = a; rerender(); },
-  eqpreset: a => { store.set.eqPreset = a; store.set.eqBands = EQ_PRESETS[a].slice(); store.set.eq = true; rerender(); },
-  eqreset: () => { store.set.eqBands = EQ_BANDS.slice(); store.set.eqPreset = '自定义'; rerender(); },
+  eqpreset: a => { store.set.eqPreset = a; store.set.eqBands = EQ_PRESETS[a].slice(); store.set.eq = true; syncEq(); rerender(); },
+  eqreset: () => { store.set.eqBands = EQ_BANDS.slice(); store.set.eqPreset = '自定义'; syncEq(); rerender(); },
   lrcstep: a => { store.set.lrcOffset = Math.round(Math.max(-10, Math.min(10, store.set.lrcOffset + (+a) * 0.1)) * 10) / 10; rerender(); },
   lrcsize: a => { store.set.lrcSize = Math.max(13, Math.min(32, store.set.lrcSize + (+a))); rerender(); },
   lrcreset: () => { store.set.lrcOffset = 0; store.set.lrcSize = 19; store.set.lrcTr = false; toast('歌词设置已重置'); rerender(); },
@@ -1709,6 +1815,38 @@ const ACT = {
     store.modal = null; rerender();
   },
   rerender: () => rerender(),
+  // 检查更新：真实查 GitHub Releases（Rust 侧比较版本）
+  updatecheck: () => {
+    if (store.update.state === 'checking') return;
+    store.update = { state: 'checking' };
+    rerender();
+    FN.checkUpdate().then(info => {
+      if (!info) {
+        store.update = { state: 'error', error: '无法访问更新服务' };
+        rerender();
+        return;
+      }
+      store.update = {
+        state: 'ok',
+        current: info.current,
+        latest: info.latest,
+        url: info.url,
+        notes: info.notes || '',
+        hasUpdate: !!info.has_update
+      };
+      toast(info.has_update ? '发现新版本 ' + info.latest : '已是最新版本 ' + info.current);
+      rerender();
+    });
+  },
+  // 打开下载页（浏览器）。只允许本仓库发布页 —— Rust 侧再校验一次。
+  updateopen: () => {
+    const u = store.update;
+    if (u.state !== 'ok' || !u.url) return;
+    FN.openReleasePage(u.url).then(ok => {
+      toast(ok ? '已在浏览器打开下载页' : '无法打开下载页，请手动访问 ' + u.url);
+      rerender();
+    });
+  },
   win: a => {
     if (window.__winCtl) { window.__winCtl(a); return; }
     if (a === 'close') { store.modal = { type: 'confirm', title: '退出 FnTune', text: '最小化到托盘后仍可继续播放。确定退出吗？', ok: '退出', onok: 'quit' }; rerender(); }
@@ -1859,7 +1997,7 @@ document.addEventListener('mousedown', e => {
   if (eq) {
     e.preventDefault();
     const i = +eq.dataset.eq, tr = eq.querySelector('.tr');
-    const apply = ev => { const r = tr.getBoundingClientRect(), p = Math.max(0, Math.min(1, (r.bottom - ev.clientY) / r.height)); store.set.eqBands[i] = Math.round((p * 2 - 1) * 12); store.set.eqPreset = '自定义'; store.set.eq = true; rerender(); };
+    const apply = ev => { const r = tr.getBoundingClientRect(), p = Math.max(0, Math.min(1, (r.bottom - ev.clientY) / r.height)); store.set.eqBands[i] = Math.round((p * 2 - 1) * 12); store.set.eqPreset = '自定义'; store.set.eq = true; syncEq(); rerender(); };
     const up = () => { document.removeEventListener('mousemove', apply); document.removeEventListener('mouseup', up); };
     apply(e); document.addEventListener('mousemove', apply); document.addEventListener('mouseup', up);
     return;
@@ -1928,6 +2066,35 @@ function updateLyricHighlight() {
 }
 /* 播放位置定期落盘（10s 一次；切换/暂停时另有立即保存） */
 setInterval(() => { if (store.playing) FN.scheduleSave(); }, 10000);
+/* 启动后检查一次更新（延后 8s，别和曲库加载抢网络）。
+   GitHub 未登录 API 限额是 60 次/小时/IP，所以一天最多查一次：
+   检查时间记在 settings.json 的 updateCheckedAt 里。 */
+const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
+/* 纯函数：该不该检查（便于单测） */
+function updateDue(lastCheckedAt, now) {
+  const last = +lastCheckedAt || 0;
+  return !(last && now - last < UPDATE_CHECK_INTERVAL);
+}
+function maybeCheckUpdateOnStartup() {
+  if (!FN.hasTauri) return false;
+  const now = Date.now();
+  if (!updateDue(store.set.updateCheckedAt, now)) return false;
+  store.set.updateCheckedAt = now;
+  persistSettings();
+  setTimeout(() => {
+    FN.checkUpdate().then(info => {
+      if (!info) return;
+      store.update = {
+        state: 'ok', current: info.current, latest: info.latest, url: info.url,
+        notes: info.notes || '', hasUpdate: !!info.has_update
+      };
+      if (info.has_update) toast('发现新版本 ' + info.latest + ' · 设置 → 关于可下载');
+      rerender();
+    });
+  }, 8000);
+  return true;
+}
+setTimeout(maybeCheckUpdateOnStartup, 3000);
 /* 关闭前保存一次（页面 unload 也能触发） */
 window.addEventListener('beforeunload', () => { if (FN.hasTauri) FN.savePlayback(); });
 
@@ -1954,6 +2121,7 @@ function boot() {
   // Tauri 环境：恢复会话并灌真实数据（覆盖 mock）
   if (FN.hasTauri) {
     FN.bindMediaSessionActions();
+    FN.appVersion().then(v => { store.appVersion = v; rerender(); });
     restoreSettings().then(() => {
       rerender();
       FN.boot().then(shown => { if (shown) rerender(); FN.updateMediaSession(); });

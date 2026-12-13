@@ -5,6 +5,8 @@ mod media;
 mod secret;
 mod store;
 mod tls;
+mod update;
+mod update_core;
 
 use api::AppState;
 use tauri::Manager;
@@ -193,7 +195,10 @@ fn main() {
             api::settings_set,
             api::app_exit,
             tls::tls_info,
-            tls::tls_fingerprint
+            tls::tls_fingerprint,
+            update::app_version,
+            update::update_check,
+            update::open_release_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -303,8 +303,17 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .imm .meta .a{font-size:13.5px;color:var(--text-2);margin-top:4px}
 .imm .meta .tags{margin-top:10px;display:flex;justify-content:center;gap:6px}
 .imm .lrc-tools2{display:flex;align-items:center;gap:8px;justify-content:flex-end;flex:1}
-.spectrum{display:flex;align-items:flex-end;gap:3px;height:34px}
-.spectrum i{width:4px;border-radius:2px;background:linear-gradient(180deg,var(--accent-2),var(--accent));opacity:.9}
+.spectrum{display:flex;align-items:flex-end;gap:3px;height:34px;--spec-c1:var(--accent-2);--spec-c2:var(--accent)}
+.spectrum i{width:4px;border-radius:2px;background:linear-gradient(180deg,var(--spec-c1),var(--spec-c2));opacity:.9;transition:height .06s linear}
+/* 点阵：每根拆成上下两段，用径向渐变做点阵质感 */
+.spectrum.sp-dot i{border-radius:2px;background-image:radial-gradient(circle at 50% 50%,var(--spec-c2) 40%,transparent 42%);background-color:transparent;background-size:4px 4px}
+/* 彩色波形：等宽重叠，渐变沿条高分布 */
+.spectrum.sp-wave{gap:1px}
+.spectrum.sp-wave i{width:6px;border-radius:2px;opacity:.85}
+/* 彩色分段：上下两段不同色 */
+.spectrum.sp-seg i{border-radius:2px;background-image:linear-gradient(180deg,var(--spec-c2) 0 50%,transparent 50% 100%),linear-gradient(180deg,transparent 0 50%,var(--spec-c1) 50% 100%)}
+/* 跟随背景：低透明度 + 模糊感 */
+.spectrum.sp-bg i{opacity:.42;filter:blur(.4px)}
 
 /* ============ 队列滑板 ============ */
 .drawer{position:absolute;top:0;right:0;bottom:0;width:392px;z-index:35;background:var(--glass-2);backdrop-filter:blur(34px);border-left:1px solid var(--line-2);box-shadow:-24px 0 60px rgba(0,0,0,.35);display:flex;flex-direction:column}

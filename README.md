@@ -25,6 +25,7 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 | 版本 | 安装包 |
 |---|---|
+| [v0.1.1](https://github.com/TTcheng/fntune/releases/tag/v0.1.1) | [FnTune_0.1.1_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.1.1/FnTune_0.1.1_x64-setup.exe) |
 | [v0.1.0](https://github.com/TTcheng/fntune/releases/tag/v0.1.0) | [FnTune_0.1.0_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.1.0/FnTune_0.1.0_x64-setup.exe) |
 
 安装包未做代码签名，Windows SmartScreen 可能提示「未知发布者」，选「更多信息 → 仍要运行」即可。
@@ -77,21 +78,21 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 ## 功能一览
 
-完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 28 项 / 未实现 27 项，含假实现审计）。
+完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 32 项 / 未实现 23 项，含假实现审计）。
 
 **连接与账号**　地址校验与归一化 · 独立音乐账号登录 · 会话持久化与自动恢复 · 令牌 DPAPI 加密
 
 **曲库浏览**　曲目 / 专辑 / 歌手 / 风格四类列表 · 真实封面（缺失时生成式兜底）· 专辑 / 歌手 / 风格详情 · 文件夹目录树 · 服务端搜索（四 tab + 关键词高亮 + 搜索历史）· 歌单
 
-**播放**　直连播放（Range / seek）· DSD / DTS / APE 服务端转码 HLS · 整轨 CUE 拆曲 · 歌词滚动（高亮 / 居中 / 点击跳转 / 偏移与字号）· 播放队列（增删 / 排序 / 清空）· 四种播放模式 · 播放状态持久化与恢复 · 沉浸播放页
+**播放**　直连播放（Range / seek）· DSD / DTS / APE 服务端转码 HLS · 整轨 CUE 拆曲 · 歌词滚动（高亮 / 居中 / 点击跳转 / 偏移与字号）· 播放队列（增删 / 排序 / 清空）· 四种播放模式 · 播放状态持久化与恢复 · 沉浸播放页 · **实时频谱** · **10 段均衡器** · **响度均衡**
 
 **写操作**　收藏（单曲 / 整专辑 / 批量）· 歌单增删改与曲目增删 · 播放历史清理
 
-**体验**　命令面板（`Ctrl+K`）· 快捷键 · 深色 / 浅色 + 5 套强调色 · 系统媒体控制（`navigator.mediaSession`）
+**体验**　命令面板（`Ctrl+K`）· 快捷键 · 深色 / 浅色 + 5 套强调色 · 系统媒体控制（`navigator.mediaSession`）· **自动更新检测**（GitHub Releases）
 
 **工具**　音乐库管理（管理员可见）· NSIS 安装包 · 端到端自动化钩子（仅 debug 构建）
 
-**还没做的**（见 FEATURES.md）：均衡器 / 频谱 / 响度均衡的数值实现 · 托盘与最小化到托盘 · 原生 SMTC · 用户管理页 · 歌词翻译行 · 队列落盘全量化 · 网格虚拟化
+**还没做的**（见 FEATURES.md）：托盘与最小化到托盘 · 原生 SMTC · 用户管理页 · 歌词翻译行 · 队列落盘全量化 · 网格虚拟化
 
 ---
 
@@ -108,7 +109,7 @@ cd fntune
 打包安装包：
 
 ```powershell
-.\build.ps1          # release + NSIS → dist\FnTune_0.1.0_x64-setup.exe
+.\build.ps1          # release + NSIS → dist\FnTune_0.1.1_x64-setup.exe
 ```
 
 ---
@@ -123,7 +124,7 @@ FnTune/
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
 │  ├─ vendor/             # hls.js 1.7.4（Apache-2.0，含许可声明）
-│  └─ *.test.mjs          # 自检（node --test，67 用例；部分需 Chromium）
+│  └─ *.test.mjs          # 自检（node --test，85 用例；部分需 Chromium）
 ├─ src-tauri/
 │  ├─ Cargo.toml  tauri.conf.json  build.rs
 │  ├─ capabilities/default.json
@@ -186,11 +187,11 @@ NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端（67 用例）
-cd src-tauri && cargo test          # Rust（29 用例）
+node --test client/*.test.mjs       # 前端（85 用例）
+cd src-tauri && cargo test          # Rust（30 用例）
 ```
 
-部分前端用例需要 Chromium（`scroll` / `csp` / `ctxmenu` / `ctxkinds` / `playbar` / `searchclear` / `foldertree`）：
+部分前端用例需要 Chromium（`scroll` / `csp` / `ctxmenu` / `ctxkinds` / `playbar` / `searchclear` / `foldertree` / `spectrum` / `audiosettings` / `update`）：
 
 ```bash
 cd ui/tools && npm install && npx playwright-core install chromium
@@ -249,7 +250,7 @@ WebView2 里的 `<audio>`/`<img>` 无法携带 Cookie，而 fnOS 的封面与音
 | 限制 | 原因 | 计划 |
 |---|---|---|
 | 用户管理页是 mock | `/user/list` 未接 UI | 见 FEATURES.md 9.2 |
-| 均衡器 / 频谱 / 响度均衡只有 UI 无数值实现 | 未接 WebAudio | 见 FEATURES.md 9.1 |
+| 均衡器 / 频谱 / 响度均衡 | 已接 WebAudio（2026-12-12） | — |
 | 系统媒体键在 Windows 媒体面板可能不显示 | WebView2 不把 `navigator.mediaSession` 映射到 SMTC | Rust 侧 `windows` crate（`smtc.rs` 已有，未编译） |
 | 托盘 / 最小化到托盘未接 | 未引入 `tauri-plugin-tray-icon` | 见 FEATURES.md 9.3 |
 | 队列落盘截断 200 首 | `net.js` 硬编码 | 全量落盘 |

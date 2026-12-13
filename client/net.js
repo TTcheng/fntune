@@ -759,6 +759,10 @@ const FN = (() => {
   function ensureAudio() {
     if (audio) return audio;
     audio = new Audio();
+    // 接入 WebAudio 图（MediaElementSource）要求媒体是 CORS-clean，
+    // 否则该节点只输出静音。fnmedia 代理的响应带 Access-Control-Allow-Origin: *，
+    // 所以这里设 crossOrigin 是安全的（src 必须在设置 crossOrigin 之后才赋值）。
+    audio.crossOrigin = 'anonymous';
     audio.volume = (store.mute ? 0 : store.vol / 100);
     // 播完只由 ended 推进队列；1s ticker 只同步显示（P1-7）
     audio.addEventListener('ended', () => {
@@ -767,8 +771,152 @@ const FN = (() => {
       rerender();
     });
     audio.addEventListener('error', () => { if (store.playing) toast('该曲目暂时无法播放'); });
+    /* 建图之后 <audio> 的声音全部走 WebAudio 图；
+       上下文被系统挂起（休眠 / 长时间后台）会变成哑巴 —— 播放时拉回来。 */
+    audio.addEventListener('play', () => { if (graphReady()) resumeGraph(); });
     return audio;
   }
+  /* ============ WebAudio 图（频谱 / 均衡器 / 响度均衡） ============
+     链路：audio → EQ×10 → 压缩器(响度) → 主增益 → 分析器 → destination
+     关键约束：MediaElementSource 只能创建一次，且创建后 <audio> 的声音
+     全部走图 —— 若 AudioContext 处于 suspended，图会输出静音。
+     所以：先 resume() 确认 state==='running'，再创建 source；
+     失败就完全不建图，播放路径不变（宁可没有效果，也不能没声音）。 */
+  const EQ_FREQ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+  let actx = null, aSrc = null, eqF = [], comp = null, mGain = null, analyser = null, freqBuf = null;
+  function graphReady() { return !!analyser; }
+
+  let graphPending = null;
+  async function enableGraph() {
+    if (graphReady()) { await resumeGraph(); return true; }
+    /* 建图是异步的（要 await resume()）；两次调用会创建两个
+       MediaElementSource，第二个必抛 —— 所以并发时复用同一个 Promise。 */
+    if (graphPending) return graphPending;
+    graphPending = buildGraph().finally(() => { graphPending = null; });
+    return graphPending;
+  }
+  async function buildGraph() {
+    const AC = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
+    if (!AC) return false;
+    let ctx;
+    try {
+      ctx = new AC();
+      await ctx.resume();
+      if (ctx.state !== 'running') { try { ctx.close(); } catch (e) { } return false; }
+    } catch (e) { return false; }
+    /* 顺序很重要：先把整条链建好并接到 destination，
+       最后才创建 MediaElementSource —— 一旦创建成功，<audio> 的声音
+       就只从 source 节点出去；此前的任何失败都还没动过音频通路。 */
+    try {
+      const filters = EQ_FREQ.map(f => {
+        const b = ctx.createBiquadFilter();
+        b.type = 'peaking';
+        b.frequency.value = f;
+        b.Q.value = 1.1;
+        b.gain.value = 0;
+        return b;
+      });
+      let node = null;
+      filters.forEach(b => { if (node) node.connect(b); node = b; });
+      const c = ctx.createDynamicsCompressor();
+      node.connect(c);
+      const g = ctx.createGain();
+      c.connect(g);
+      const an = ctx.createAnalyser();
+      an.fftSize = 2048;
+      an.smoothingTimeConstant = 0.75;
+      g.connect(an);
+      an.connect(ctx.destination);
+      /* 到这里为止都还没碰 <audio>；下面这一步失败则声音仍走原路径 */
+      const src = ctx.createMediaElementSource(ensureAudio());
+      src.connect(filters[0]);
+      actx = ctx; aSrc = src; eqF = filters; comp = c; mGain = g; analyser = an;
+      freqBuf = new Uint8Array(an.frequencyBinCount);
+      return true;
+    } catch (e) {
+      reportErr('GRAPH_ERR ' + (e && e.message || e));
+      try { ctx.close(); } catch (e2) { }
+      actx = null; aSrc = null; eqF = []; comp = null; mGain = null; analyser = null;
+      return false;
+    }
+  }
+  async function resumeGraph() {
+    if (!actx) return false;
+    try { if (actx.state !== 'running') await actx.resume(); return actx.state === 'running'; }
+    catch (e) { return false; }
+  }
+  /* 把当前设置一次性推给图（建图完成后调用） */
+  function applySettingsToGraph() {
+    if (!graphReady()) return false;
+    const s = store.set || {};
+    setEq(s.eqBands, s.eq);
+    setLoudness(s.loudness);
+    return true;
+  }
+  /* 均衡器：bands 为 ±12 dB 的 10 段增益 */
+  function setEq(bands, on) {
+    if (!graphReady()) return false;
+    const list = bands || [];
+    eqF.forEach((f, i) => { f.gain.value = on ? (+list[i] || 0) : 0; });
+    return true;
+  }
+  /* 响度均衡：用压缩器压平动态 + 主增益补偿（近似 EBU R128） */
+  function setLoudness(on) {
+    if (!graphReady()) return false;
+    const t = comp.threshold, r = comp.ratio, k = comp.knee, at = comp.attack, rel = comp.release;
+    if (on) { t.value = -26; r.value = 12; k.value = 24; at.value = 0.004; rel.value = 0.25; mGain.gain.value = 1.6; }
+    else { t.value = 0; r.value = 1; k.value = 0; at.value = 0.003; rel.value = 0.25; mGain.gain.value = 1; }
+    return true;
+  }
+  /* 频谱：把线性频段分箱成 count 根条（0–1） */
+  function spectrum(count) {
+    const n = count || 32;
+    if (!graphReady()) return null;
+    try {
+      analyser.getByteFrequencyData(freqBuf);
+      const nyquist = actx.sampleRate / 2;
+      const bin = nyquist / freqBuf.length;
+      const fmin = 30, fmax = 16000, out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const f0 = fmin * Math.pow(fmax / fmin, i / n);
+        const f1 = fmin * Math.pow(fmax / fmin, (i + 1) / n);
+        const a = Math.min(freqBuf.length - 1, Math.floor(f0 / bin));
+        const b = Math.min(freqBuf.length, Math.max(a + 1, Math.ceil(f1 / bin)));
+        let m = 0;
+        for (let k = a; k < b; k++) if (freqBuf[k] > m) m = freqBuf[k];
+        out[i] = m / 255;
+      }
+      return out;
+    } catch (e) { return null; }
+  }
+
+  /* ============ 自动更新检测 ============
+     只检测 + 打开下载页，不静默替换安装包（未签名的包静默替换风险太高）。
+     Rust 侧负责版本比较与链接白名单，这里只做桥接。 */
+  async function checkUpdate() {
+    if (!hasTauri) return null;
+    try {
+      return await invoke('update_check');
+    } catch (e) {
+      reportErr('UPDATE_ERR ' + (e && e.message || e));
+      return null;
+    }
+  }
+  async function openReleasePage(url) {
+    if (!hasTauri) { window.open(url, '_blank', 'noopener'); return false; }
+    try {
+      await invoke('open_release_page', { url });
+      return true;
+    } catch (e) {
+      reportErr('UPDATE_OPEN_ERR ' + (e && e.message || e));
+      return false;
+    }
+  }
+  async function appVersion() {
+    if (!hasTauri) return '0.1.0';
+    try { return await invoke('app_version'); } catch (e) { return '0.1.0'; }
+  }
+
   /* 播放状态（供 E2E 断言与 SMTC 使用） */
   function playbackState() {
     return {
@@ -876,6 +1024,10 @@ const FN = (() => {
   function playReal(s, at) {
     const request = beginPlayback();
     const a = ensureAudio();
+    /* 建图（频谱 / 均衡器 / 响度）：只在用户手势链里做，
+       AudioContext 才能一次进入 running；失败不影响播放。 */
+    if (!graphReady()) enableGraph().then(ok => { if (ok) applySettingsToGraph(); });
+    else resumeGraph();
     const guid = s.guid || s.id;
     if (!playable(s)) {
       a.pause();
@@ -1094,6 +1246,8 @@ const FN = (() => {
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
   testTranscodePlay, playlistPreviews,
   updateMediaSession, bindMediaSessionActions,
+  enableGraph, graphReady, setEq, setLoudness, spectrum, EQ_FREQ, applySettingsToGraph,
+  checkUpdate, openReleasePage, appVersion,
   authedDirs, authedDirSubs, libraryRoots, folderView, clearPlayHistory,
   playlistCreate, playlistEdit, playlistDelete, playlistAddTracks, playlistRemoveTracks,
   selftestBatch2,

@@ -105,6 +105,11 @@ fn simple_resp(
     content_range: Option<&str>,
 ) -> http::Response<Vec<u8>> {
     let mut b = http::Response::builder().status(status);
+    // 媒体元素设了 crossOrigin='anonymous'（接入 WebAudio 图的前提），
+    // 错误响应也必须带 CORS 头，否则浏览器只报「跨域失败」，真实状态码被吞掉。
+    b = b
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
     if let Some(ct) = content_type {
         b = b.header("Content-Type", ct);
     }
