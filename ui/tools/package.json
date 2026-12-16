@@ -2,5 +2,5 @@
   "name": "fntune-design-tools",
   "private": true,
   "type": "module",
-  "dependencies": { "playwright-core": "1.65.2" }
+  "dependencies": { "playwright-core": "1.66.0" }
 }
