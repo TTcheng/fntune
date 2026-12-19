@@ -4,6 +4,11 @@
 
 ## [未发布]
 
+## [0.2.1] — 2026-12-20
+
+### 修复
+- 设置页「音频频谱」「频谱配色」按钮点击无反应：`seg()` 把 `setopt:spectrum` 整个写进 `data-act`，事件委托找不到该动作；现在拆成 `data-act="setopt"` + `data-arg="spectrum:<选项>"`。回归：`client/spectrum.test.mjs` 新增真实点击用例。
+
 ## [0.2.0] — 2026-12-19
 
 ### 新增

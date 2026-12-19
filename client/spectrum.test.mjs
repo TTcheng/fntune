@@ -80,3 +80,66 @@ test('没有分析器时画静止基线，不编造频谱数据', { skip }, asyn
   assert.ok(r.sample.every(h => h > 0 && h <= 34), '条高必须是合法像素值');
   await browser.close();
 });
+
+test('设置页点击「音频频谱 / 频谱配色」按钮真的生效', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+    await page.evaluate(() => {
+      document.documentElement.classList.add('app');
+      store.route = 'settings'; store.set.tab = '外观'; render();
+    });
+
+    const clickRow = async (label, option) => {
+      const ok = await page.evaluate(([label, option]) => {
+        const row = [...document.querySelectorAll('#content .row2')]
+          .find(r => (r.querySelector('.lb b')?.textContent || '').includes(label));
+        if (!row) return false;
+        const btn = [...row.querySelectorAll('.seg span')].find(s => s.textContent === option);
+        if (!btn) return false;
+        btn.click();
+        return true;
+      }, [label, option]);
+      assert.equal(ok, true, `应能找到「${label}」的「${option}」按钮`);
+    };
+
+    await clickRow('音频频谱', '点阵');
+    const style = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('#content .row2')]
+        .find(r => (r.querySelector('.lb b')?.textContent || '').includes('音频频谱'));
+      return {
+        value: store.set.spectrum,
+        on: row ? (row.querySelector('.seg span.on')?.textContent || '') : ''
+      };
+    });
+    assert.equal(style.value, '点阵', '点击后 store.set.spectrum 应更新');
+    assert.equal(style.on, '点阵', '选中态应切到「点阵」');
+
+    await clickRow('频谱配色', '跟随封面');
+    const color = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('#content .row2')]
+        .find(r => (r.querySelector('.lb b')?.textContent || '').includes('频谱配色'));
+      return {
+        value: store.set.specColor,
+        on: row ? (row.querySelector('.seg span.on')?.textContent || '') : ''
+      };
+    });
+    assert.equal(color.value, '跟随封面', '点击后 store.set.specColor 应更新');
+    assert.equal(color.on, '跟随封面', '选中态应切到「跟随封面」');
+
+    // 回到沉浸播放页，样式与配色变量应随之生效
+    const applied = await page.evaluate(() => {
+      store.overlay = 'player'; store.route = 'home'; render();
+      const box = document.querySelector('#win .spectrum');
+      return { cls: box ? box.className : '', style: box ? box.getAttribute('style') : '' };
+    });
+    assert.ok(applied.cls.includes('sp-dot'), '播放页应采用点阵样式');
+    assert.ok(applied.style.includes('--spec-c1'), '配色应写进 CSS 变量');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

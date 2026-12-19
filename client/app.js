@@ -834,7 +834,13 @@ VIEWS.search = () => {
 
 /* ============ 设置 / 服务器 ============ */
 const SET_TABS = ['外观', '播放', '歌词', '音乐库', '关于'];
-const seg = (opts, cur, act) => `<span class="seg">${opts.map(o => `<span class="${o === cur ? 'on' : ''}" data-act="${act}" data-arg="${esc(o)}">${o}</span>`).join('')}</span>`;
+const seg = (opts, cur, act) => {
+  // `setopt:spectrum` 这类动作：data-act 只放 ACT 的真实键名，冒号后的 key 拼进参数
+  const i = act.indexOf(':');
+  const actName = i > 0 ? act.slice(0, i) : act;
+  const prefix = i > 0 ? act.slice(i + 1) + ':' : '';
+  return `<span class="seg">${opts.map(o => `<span class="${o === cur ? 'on' : ''}" data-act="${esc(actName)}" data-arg="${esc(prefix + o)}">${o}</span>`).join('')}</span>`;
+};
 const sw = (on, act, arg = '') => `<span class="sw${on ? ' on' : ''}" data-act="${act}" data-arg="${arg}"></span>`;
 const row2 = (t, d, ctl) => `<div class="row2"><div class="lb"><b>${t}</b>${d ? `<i>${d}</i>` : ''}</div>${ctl}</div>`;
 const ACCENTS = [['red', '#ff4d5e'], ['pink', '#ff6fb5'], ['purple', '#9b6bff'], ['blue', '#3d8bff'], ['green', '#2fcf7a']];
