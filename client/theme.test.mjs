@@ -60,3 +60,34 @@ test('跟随系统：随 prefers-color-scheme 切换，手动主题不被系统�
     await browser.close();
   }
 });
+
+test('主题色：点击色块后高亮选中态跟着移动，而不是一直停在红色', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+
+    const r = await page.evaluate(() => {
+      document.documentElement.classList.add('app');
+      store.route = 'settings'; store.set.tab = '外观'; render();
+      const before = [...document.querySelectorAll('#content .swatch.on')].map(x => x.dataset.arg);
+      const blue = [...document.querySelectorAll('#content .swatch')].find(x => x.dataset.arg === 'blue');
+      if (blue) blue.click();
+      return {
+        before,
+        accent: store.accent,
+        ds: document.documentElement.dataset.accent,
+        on: [...document.querySelectorAll('#content .swatch.on')].map(x => x.dataset.arg)
+      };
+    });
+    assert.deepEqual(r.before, ['red'], '初始选中红色');
+    assert.equal(r.accent, 'blue', '点击后 store.accent 应为 blue');
+    assert.equal(r.ds, 'blue', '页面主题色应切到 blue');
+    assert.deepEqual(r.on, ['blue'], '选中态应移动到蓝色，而不是仍停在红色');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

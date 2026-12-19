@@ -851,7 +851,7 @@ VIEWS.settings = () => {
     外观: `
     <div class="card2">
       ${row2('主题', '暗色 / 亮色 / 跟随系统', seg(['暗色', '亮色', '跟随系统'], { dark: '暗色', light: '亮色', auto: '跟随系统' }[s.theme], 'settheme'))}
-      ${row2('主题色', '强调色用于按钮、进度条与选中态', `<span class="swatches">${ACCENTS.map(([k, c]) => `<span class="swatch${s.accent === k ? ' on' : ''}" style="--c:${c}" data-act="setaccent" data-arg="${k}" title="${k}"></span>`).join('')}</span>`)}
+      ${row2('主题色', '强调色用于按钮、进度条与选中态', `<span class="swatches">${ACCENTS.map(([k, c]) => `<span class="swatch${store.accent === k ? ' on' : ''}" style="--c:${c}" data-act="setaccent" data-arg="${k}" title="${k}"></span>`).join('')}</span>`)}
       ${row2('液态玻璃', '面板与播放条使用背景模糊', sw(s.glass, 'toggle', 'glass'))}
       ${row2('高级动画', '封面呼吸、歌词滚动与转场动效', sw(s.anim, 'toggle', 'anim'))}
       ${row2('音频频谱', '播放页底部频谱样式', seg(['常规', '点阵', '彩色波形', '彩色分段', '跟随背景'], s.spectrum, 'setopt:spectrum'))}
@@ -1288,6 +1288,8 @@ async function restoreSettings() {
   // 兼容旧设置：只存过 theme、没有 set.theme 的版本
   if (s.theme && !(s.set && s.set.theme)) store.set.theme = s.theme;
   if (s.accent) store.accent = s.accent;
+  else if (s.set && s.set.accent) store.accent = s.set.accent;
+  store.set.accent = store.accent;
   if (Array.isArray(s.history)) {
     store.search.history = s.history.filter(h => typeof h === 'string' && h.trim()).slice(0, 12);
   }
@@ -1713,8 +1715,8 @@ const ACT = {
   },
   toast: a => { toast(a); rerender(); },
   theme: () => { const t = store.theme === 'dark' ? 'light' : 'dark'; store.set.theme = t; store.theme = t; rerender(); },
-  accent: () => { const k = ACCENTS.map(a => a[0]), i = k.indexOf(store.accent); store.accent = k[(i + 1) % k.length]; rerender(); },
-  setaccent: a => { store.accent = a; rerender(); },
+  accent: () => { const k = ACCENTS.map(a => a[0]), i = k.indexOf(store.accent); store.accent = k[(i + 1) % k.length]; store.set.accent = store.accent; rerender(); },
+  setaccent: a => { store.accent = a; store.set.accent = a; rerender(); },
   settheme: a => { store.set.theme = { 暗色: 'dark', 亮色: 'light', 跟随系统: 'auto' }[a] || 'dark'; store.theme = resolvedTheme(); rerender(); },
   toggle: a => {
     store.set[a] = !store.set[a];

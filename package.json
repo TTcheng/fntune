@@ -1,7 +1,7 @@
 {
   "name": "fntune",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "FnTune — fnOS 音乐服务的非官方 Windows 桌面客户端（Tauri 2 + Rust）",
   "license": "Apache-2.0",
   "repository": {

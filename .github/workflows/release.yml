@@ -50,6 +50,19 @@ jobs:
         with:
           node-version: 24
 
+      # Release 说明取自 CHANGELOG.md 当前版本段落，保证每次发布都写清更新内容
+      - name: 生成 Release 说明
+        id: notes
+        shell: bash
+        run: |
+          TAG='${{ steps.tag.outputs.tag }}'
+          node .github/scripts/release-notes.mjs "$TAG" > release-notes.md
+          {
+            echo 'body<<RELEASE_NOTES_EOF'
+            cat release-notes.md
+            echo 'RELEASE_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - uses: dtolnay/rust-toolchain@stable
 
       # tauri-action 用 @tauri-apps/cli 驱动 `tauri build`
@@ -62,17 +75,10 @@ jobs:
         with:
           tagName: ${{ steps.tag.outputs.tag }}
           releaseName: 'FnTune ${{ steps.tag.outputs.tag }}'
-          releaseBody: |
-            FnTune ${{ steps.tag.outputs.tag }}（Windows x64，NSIS 安装包）
-
-            飞牛（fnOS）音乐服务的非官方桌面客户端。
-            完整改动见 [CHANGELOG.md](https://github.com/TTcheng/fntune/blob/${{ steps.tag.outputs.tag }}/CHANGELOG.md)。
-
-            安装包未做代码签名，Windows SmartScreen 可能提示未知发布者，
-            选择「更多信息 → 仍要运行」即可。
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
-          generateReleaseNotes: true
+          generateReleaseNotes: false
           includeUpdaterJson: false
           uploadPlainBinary: false
           args: --target x86_64-pc-windows-msvc
