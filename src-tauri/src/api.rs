@@ -8,6 +8,9 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::State;
 
+#[path = "log_rotate.rs"]
+mod log_rotate;
+
 pub const API_PREFIX: &str = "/music/api/v1";
 pub(crate) const USER_AGENT: &str = "FnTune/0.1";
 
@@ -524,11 +527,8 @@ fn audit(line: String) {
 #[tauri::command]
 pub async fn probe_report(msg: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let path = store::dir().join("probe.log");
         let line = format!("[{}] {}\n", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(), msg);
-        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = f.write_all(line.as_bytes());
-        }
+        append_log_line(&line);
         eprintln!("[probe] {msg}");
     })
     .await
@@ -608,6 +608,11 @@ pub fn init_store() {
 /// 诊断日志路径（main.rs 关窗超时用）
 pub fn log_path() -> PathBuf {
     store::dir().join("probe.log")
+}
+
+/// 追加一行诊断日志；跨天首次写入时把旧文件归档为 `probe-YYYY-MM-DD.log`。
+pub fn append_log_line(line: &str) {
+    log_rotate::append_log(&log_path(), line);
 }
 
 #[cfg(test)]

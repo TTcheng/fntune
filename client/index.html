@@ -441,6 +441,12 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .modal h3{font-size:17px;font-weight:600;margin-bottom:8px}
 .modal p{font-size:13px;color:var(--text-2);line-height:21px}
 .modal .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+
+/* 设置里的「液态玻璃 / 高级动画」开关真正生效 */
+[data-glass=off]{--glass:rgba(24,22,31,.96);--glass-2:rgba(18,16,24,.98)}
+[data-theme=light][data-glass=off]{--glass:rgba(248,247,251,.98);--glass-2:rgba(255,255,255,.99)}
+[data-glass=off] *,[data-glass=off] *::before,[data-glass=off] *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+[data-anim=off] *,[data-anim=off] *::before,[data-anim=off] *::after{animation:none!important;transition:none!important}
 </style>
 </head>
 <body>

@@ -10,11 +10,11 @@ const allSongs = () => SONGS;
 const store = {
   libraryStatus: 'loading',
   route: 'home', nav: 'home', params: {}, overlay: null, bare: false, max: false,
-  theme: 'dark', accent: 'red', online: false, conn: '未连接', serverBase: '',
+  theme: 'dark', accent: 'red', online: false, conn: '未连接', serverBase: '', libLoadedAt: 0,
   now: 's0', playing: true, pos: 118, vol: 64, mute: false, mode: 'seq',
   queue: QUEUE.map(s => s.id), past: QUEUE_PAST.map(s => s.id), qReorder: false,
   favs: new Set(SONGS.filter(s => s.fav).map(s => s.id)),
-  follow: new Set(['ar1']), sel: new Set(), ms: false,
+  sel: new Set(), ms: false,
   lib: { chip: '全部', sort: 'default' },
   albums: { chip: '全部', sort: 'title', view: 'grid' },
   artists: { sort: 'songs' }, genre: null,
@@ -25,12 +25,12 @@ const store = {
   resume: [['s0', 118], ['s5', 57], ['s16', 233], ['s10', 18]],
   search: { q: '落日飞行', tab: '歌曲', history: ['落日飞行', 'Hi-Res', '潮汐之间', '苏晚', '整轨'] },
   set: {
-    tab: '外观', theme: 'dark', accent: 'red', glass: true, anim: true, lang: '简体中文',
+    tab: '外观', theme: 'dark', accent: 'red', glass: true, anim: true,
     spectrum: '常规', specColor: '跟随主题色', eq: true, eqPreset: '流行', eqBands: EQ_BANDS.slice(),
-    quality: '高品质', trans: 'FLAC', loudness: false, cache: true,
-    lrcOffset: 0, lrcSize: 19, lrcTr: false, autoCache: 1, bitrate: '原档'
+    loudness: false,
+    lrcOffset: 0, lrcSize: 19
   },
-  pal: { q: '', sel: 0 }, ctx: null, modal: null, lrcIdx: -1, lyrics: { main: [], trans: [] },
+  pal: { q: '', sel: 0 }, ctx: null, modal: null, lrcIdx: -1, lyrics: { main: [] },
   details: {},   // `${kind}:${guid}` → 详情，避免「最后一次打开的详情」串数据
   searchResult: null, searchBusy: false,
   libDirs: null, libDirCur: '', libDirSubs: [],
@@ -41,14 +41,21 @@ const store = {
   folderNodes: {}, folderExpanded: new Set(),
   login: { addr: '', user: '', pass: '' },
   // 自动更新：{ state: 'idle'|'checking'|'ok'|'error', latest, url, notes, hasUpdate }
-  appVersion: '', update: { state: 'idle' },
-  users: USERS.map(u => ({ n: u[0], r: u[1], t: u[2], on: u[0] === 'demo' }))
+  appVersion: '', update: { state: 'idle' }
 };
+
+/* 主题：auto 时跟随系统；解析结果写回 store.theme，其余视图继续读它。 */
+const systemTheme = () => {
+  try {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  } catch (e) { return 'dark'; }
+};
+const resolvedTheme = () => store.set.theme === 'auto' ? systemTheme() : (store.set.theme || 'dark');
 
 /* ============ 骨架：标题栏 / 侧栏 / 播放条 ============ */
 const NAV_MAIN = [['home', '首页', 'home'], ['library', '音乐库', 'library'], ['albums', '专辑', 'album'], ['artists', '歌手', 'artist'], ['genres', '风格', 'genre'], ['folders', '文件夹', 'folder'], ['favorites', '收藏', 'heart'], ['playlists', '歌单', 'playlist'], ['recent', '最近', 'clock']];
 const NAV_SYS = [['search', '搜索', 'search'], ['settings', '设置', 'settings']];
-const NAV_SRV = [['musicset', '音乐库管理', 'server'], ['users', '用户管理', 'users'], ['srvset', '服务器设置', 'server']];
+const NAV_SRV = [['musicset', '音乐库管理', 'server'], ['srvset', '服务器信息', 'server']];
 const navCount = id => ({ library: SONGS.length.toLocaleString(), albums: ALBUMS.length, artists: ARTISTS.length, genres: GENRES.length, folders: (store.libRoots || []).length, favorites: store.favs.size, playlists: store.playlists.length, recent: store.recent.length }[id]);
 
 function titlebarHTML() {
@@ -134,7 +141,6 @@ function playbarHTML() {
   <div class="pb-mid">
     <div class="pb-prog"><span class="num" data-live="pos">${mmss(store.pos)}</span><div class="bar" data-seek="pos"><i style="width:${p}%"></i><b style="left:${p}%"></b></div><span class="num" data-live="dur">${mmss(s.d)}</span></div>
     <div style="display:flex;gap:8px;align-items:center">
-      <span class="pill" data-act="nav" data-arg="settings" title="播放音质">${ic('hq', 13)}${esc(store.set.quality)}</span>
       <span class="pill">${ic('wave', 13)}${/96/.test(s.q) ? '96 kHz' : /192/.test(s.q) ? '192 kHz' : '44.1 kHz'}</span>
       <span class="pill">${ic('cd', 13)}${s.fmt}</span>
     </div>
@@ -171,9 +177,11 @@ function songRows(rows, o = {}) {
 /* ============ 窗口化渲染（P1-3） ============
    原来列表一律 .slice(0, 13)，2453 首只能看到前 13 行。
    表格行高固定 44px：只渲染视口内 ±OVERSCAN 行，用占位行撑出总高度。
-   网格单元高度不定：不做虚拟化，改为滚到底部附近时追加下一批。
-   ponytail: 服务端分页 + 网格虚拟化留到曲库规模再上一档时做（现在首屏数据已全量在内存）。 */
-const ROW_H = 44, OVERSCAN = 24, GRID_BATCH = 60;
+   网格单元高度由容器宽度决定（封面 1:1 + 文本行），不能写死行高：
+   渲染时先用上一次实测的行高估一个窗口，插进 DOM 后同一帧内实测校正；
+   上下各放一个占位块撑出完整滚动高度，滚动只交换窗口内的单元。 */
+const ROW_H = 44, OVERSCAN = 24, GRID_OVERSCAN = 2;
+const GRID_ROW_H_EST = 260;
 const vstate = {};
 
 function windowBounds(list, saved) {
@@ -185,6 +193,7 @@ function windowBounds(list, saved) {
 function vtable(rows, o = {}, key) {
   const list = rows || [];
   const saved = vstate[key] ||= { top: 0, h: 900 };
+  saved.gridActive = false;
   saved.rows = list;
   saved.o = o;
   saved.renderedTop = saved.top;
@@ -198,12 +207,144 @@ function vtable(rows, o = {}, key) {
     .replace('<tbody>', `<tbody>${top ? `<tr class="vspacer" style="height:${top}px"><td colspan="${cols}"></td></tr>` : ''}`)
     .replace('</tbody>', `${bottom ? `<tr class="vspacer" style="height:${bottom}px"><td colspan="${cols}"></td></tr>` : ''}</tbody>`);
 }
-function vgrid(list, cell, key) {
+
+/* ---------- 网格窗口 ---------- */
+function gridRowCount(st) { return Math.max(0, Math.ceil(st.gridCount / st.gridCols)); }
+
+function gridWindow(st) {
+  const rows = gridRowCount(st);
+  const rowH = st.gridRowH || GRID_ROW_H_EST;
+  const rel = Math.max(0, (st.top || 0) - (st.gridTop || 0));
+  const first = Math.min(Math.max(0, Math.floor(rel / rowH) - GRID_OVERSCAN), Math.max(0, rows - 1));
+  const last = Math.max(first, Math.min(rows, Math.ceil((rel + (st.h || 900)) / rowH) + GRID_OVERSCAN));
+  return { rows, rowH, first, last };
+}
+
+function gridCellHTML(st, first, last) {
+  const from = first * st.gridCols;
+  const to = Math.min(st.gridCount, last * st.gridCols);
+  return st.gridList.slice(from, to).map(st.gridCell).join('');
+}
+
+/* 占位高度：总高 = rows*rowH - 行间距，顶部直接按行数累加，
+   底部补足剩余行（最后一行后面没有 gap，所以减一个 gap）。 */
+function gridGaps(st, first, last, rowH) {
+  const rows = gridRowCount(st);
+  const gap = st.gridGap == null ? 20 : st.gridGap;
+  const topH = Math.max(0, first * rowH);
+  const bottomH = last >= rows ? 0 : Math.max(0, (rows - last) * rowH - gap);
+  return { topH: Math.round(topH), bottomH: Math.round(bottomH) };
+}
+
+function vgrid(list, cell, key, cols = 6) {
   const all = list || [];
-  const state = vstate[key] ||= { top: 0 };
-  state.gridSize = all.length;
-  const n = Math.min(all.length, state.shown || GRID_BATCH);
-  return all.slice(0, n).map(cell).join('') || '<div class="empty">暂无内容</div>';
+  const st = vstate[key] ||= { top: 0, h: 900 };
+  st.gridActive = true;
+  st.gridList = all;
+  st.gridCell = cell;
+  st.gridCols = cols;
+  st.gridCount = all.length;
+  if (!all.length) {
+    st.gridFirst = st.gridLast = 0;
+    return '<div class="empty">暂无内容</div>';
+  }
+  const { rowH, first, last } = gridWindow(st);
+  st.gridFirst = first;
+  st.gridLast = last;
+  const { topH, bottomH } = gridGaps(st, first, last, rowH);
+  return `<div class="gridwrap" data-gkey="${esc(key)}" data-gcols="${cols}">`
+    + `<div class="gv-gap" style="height:${topH}px"></div>`
+    + `<div class="grid" style="grid-template-columns:repeat(${cols},1fr)">${gridCellHTML(st, first, last)}</div>`
+    + `<div class="gv-gap" style="height:${bottomH}px"></div></div>`;
+}
+
+/* 实测行高与网格在滚动内容里的位置；宽度变化时行高会变，所以每次渲染与缩放都重量。 */
+function measureGrid(st, page) {
+  const wrap = page.querySelector('.gridwrap[data-gkey]');
+  const grid = wrap && wrap.querySelector('.grid');
+  const cell = grid && grid.firstElementChild;
+  if (!grid || !cell) return false;
+  const cs = getComputedStyle(grid);
+  const rowGap = parseFloat(cs.rowGap || cs.gap) || 0;
+  const cellH = cell.getBoundingClientRect().height;
+  if (!(cellH > 0)) return false;
+  st.gridGap = rowGap;
+  st.gridRowH = cellH + rowGap;
+  const sc = pageScroller(page);
+  st.gridTop = wrap.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop;
+  return true;
+}
+
+function pageScroller(page) {
+  return page.querySelector('.pbody:not(.sub)') || page;
+}
+
+/* 只换窗口内的单元，不动页头、筛选和整页。小步滚动删头补尾，跳太远才整窗重建。 */
+function refreshGridWindow(key, topOverride) {
+  const st = vstate[key];
+  if (!st || !st.gridActive || !st.gridList || !st.gridCount) return false;
+  const page = document.querySelector('#content > .page[data-vkey="' + key + '"]');
+  if (!page) return false;
+  const wrap = page.querySelector('.gridwrap[data-gkey]');
+  if (!wrap) return false;
+  const sc = pageScroller(page);
+  st.top = topOverride == null ? sc.scrollTop : topOverride;
+  st.h = sc.clientHeight;
+  if (!st.gridRowH) measureGrid(st, page);
+  const { rows, rowH, first, last } = gridWindow(st);
+  const grid = wrap.querySelector('.grid');
+  const gaps = wrap.querySelectorAll(':scope > .gv-gap');
+  const oldFirst = st.gridFirst, oldLast = st.gridLast;
+  const { topH, bottomH } = gridGaps(st, first, last, rowH);
+  if (oldFirst === first && oldLast === last) {
+    if (gaps[0]) gaps[0].style.height = topH + 'px';
+    if (gaps[1]) gaps[1].style.height = bottomH + 'px';
+    return true;
+  }
+  st.gridFirst = first;
+  st.gridLast = last;
+  const cols = st.gridCols;
+  const expected = Math.min(st.gridCount, last * cols) - first * cols;
+  if (oldFirst == null || oldLast == null || first > oldLast || last < oldFirst || !grid.children.length) {
+    grid.innerHTML = gridCellHTML(st, first, last);
+  } else {
+    const dTop = first - oldFirst;
+    if (dTop > 0) {
+      for (let i = 0; i < dTop * cols && grid.firstElementChild; i++) grid.firstElementChild.remove();
+    } else if (dTop < 0) {
+      grid.insertAdjacentHTML('afterbegin', gridCellHTML(st, first, oldFirst));
+    }
+    // 按期望数量补齐 / 裁掉尾部（最后一行可能不满 cols，不能按整行数硬删）
+    let diff = expected - grid.children.length;
+    if (diff > 0) {
+      grid.insertAdjacentHTML('beforeend', gridCellHTML(st, oldLast, last));
+      diff = expected - grid.children.length;
+    }
+    for (let i = 0; i < -diff && grid.lastElementChild; i++) grid.lastElementChild.remove();
+  }
+  if (gaps[0]) gaps[0].style.height = topH + 'px';
+  if (gaps[1]) gaps[1].style.height = bottomH + 'px';
+  return true;
+}
+
+let gridRaf = 0;
+function scheduleGridRefresh(key) {
+  if (gridRaf) return;
+  gridRaf = requestAnimationFrame(() => {
+    gridRaf = 0;
+    refreshGridWindow(key);
+  });
+}
+
+/* 渲染后同步：实测行高 → 校正窗口 → 按保存的滚动位置重新落位（高度未撑开时会被夹短）。 */
+function syncGrid(st, page, wantTop) {
+  if (!st.gridActive) return;
+  if (!measureGrid(st, page)) return;
+  refreshGridWindow(page.dataset.vkey, wantTop);
+  const sc = pageScroller(page);
+  if (wantTop != null) sc.scrollTop = wantTop;
+  st.top = sc.scrollTop;
+  st.h = sc.clientHeight;
 }
 /* 只改表格窗口，不重建整页。小步滚动时增量挪行（删头补尾），大跳才整窗重建；
    页头、筛选、播放条和表头节点都保持原样，避免每滚半屏就整窗重绘。 */
@@ -248,7 +389,7 @@ function refreshTableWindow(key) {
   if (bottomH > 0) tbody.insertAdjacentHTML('beforeend', `<tr class="vspacer" style="height:${bottomH}px"><td colspan="${cols}"></td></tr>`);
   return true;
 }
-/* 内容区滚动：表格重算窗口，网格按需追加。挂在 document 上（内容区会被整页重绘）
+/* 内容区滚动：表格 / 网格重算窗口。挂在 document 上（内容区会被整页重绘）
    列表页的滚动发生在条目区 .pbody 上，首页等仍是整页 .page 滚动。 */
 document.addEventListener('scroll', e => {
   const el = e.target;
@@ -263,15 +404,26 @@ document.addEventListener('scroll', e => {
   state.top = el.scrollTop;
   state.h = el.clientHeight;
   el.classList.toggle('scrolled', el.scrollTop > 0);
-  const atEnd = state.top + state.h >= el.scrollHeight - 400;
-  const shown = state.shown || GRID_BATCH;
-  if (atEnd && state.gridSize > shown) {
-    state.shown = Math.min(shown + GRID_BATCH, state.gridSize);
-    render();
+  if (state.gridActive) {
+    scheduleGridRefresh(key);
   } else if (state.renderedTop != null && Math.abs(state.renderedTop - state.top) >= ROW_H * 12) {
     if (!refreshTableWindow(key)) render();
   }
 }, true);
+
+/* 窗口宽度变化 → 单元高度变化 → 重测行高并按当前位置重算窗口 */
+let gridResizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(gridResizeTimer);
+  gridResizeTimer = setTimeout(() => {
+    const page = document.querySelector('#content > .page[data-vkey]');
+    if (!page) return;
+    const st = vstate[page.dataset.vkey];
+    if (!st || !st.gridActive) return;
+    if (!measureGrid(st, page)) return;
+    refreshGridWindow(page.dataset.vkey);
+  }, 120);
+});
 
 function songTable(rows, o = {}) {
   const cols = o.cover ? [4, 29, 14, 17, 7.5, 11, 5, 5] : [4, 32, 15, 20, 7.5, 12, 4.5, 4.5];
@@ -333,12 +485,18 @@ VIEWS['design-system'] = () => `
   </div>
 </div>`;
 
-VIEWS.home = () => `
+VIEWS.home = () => {
+  // 「最近添加」用服务端的入库时间（没有就退回服务端排序的前 6 张，不编造“本周”）
+  const recent = FN.recentAlbums(ALBUMS, { now: Date.now(), days: 7, limit: 6 });
+  const recentDesc = recent.weekCount == null
+    ? `共 ${recent.total} 张专辑 · 按入库时间`
+    : `本周 ${recent.weekCount} 张 · 共 ${recent.total} 张专辑`;
+  return `
 <div class="page">
-  <div class="page-head"><div><h1>下午好，${esc(store.login.user)}</h1><p>${allSongs().length} 首歌曲 · ${ALBUMS.length} 张专辑 · 上次扫描 今天 09:12</p></div>
+  <div class="page-head"><div><h1>下午好，${esc(store.login.user)}</h1><p>${allSongs().length} 首歌曲 · ${ALBUMS.length} 张专辑${store.libLoadedAt ? ' · 上次加载 ' + fmtLoadedAt(store.libLoadedAt) : ''}</p></div>
     ${headActions(btn('音乐漫游', 'sparkle', 'primary', 'roam'), btn('播放全部', 'play', '', 'playall', 'lib'))}</div>
   <div class="entries">
-    ${[['音乐漫游', '随机播放 30 首 · 每日更新', 'sparkle', '#ff7a59,#7a2bff', '#ffd0a8', 'roam'], ['我的收藏', store.favs.size + ' 首歌曲', 'heart', '#ff5f6d,#ffc371', '#fff0c2', 'favorites'], ['最近播放', store.recent.length + ' 首歌曲', 'clock', '#00c6ff,#0072ff', '#b6e6ff', 'recent'], ['最近添加', '14 张专辑 · 本周', 'plus', '#43cea2,#185a9d', '#b6ffd9', 'albums']].map(([t, d, icon, g, c3, act]) => `
+    ${[['音乐漫游', '随机播放 30 首 · 每日更新', 'sparkle', '#ff7a59,#7a2bff', '#ffd0a8', 'roam'], ['我的收藏', store.favs.size + ' 首歌曲', 'heart', '#ff5f6d,#ffc371', '#fff0c2', 'favorites'], ['最近播放', store.recent.length + ' 首歌曲', 'clock', '#00c6ff,#0072ff', '#b6e6ff', 'recent'], ['最近添加', recentDesc, 'plus', '#43cea2,#185a9d', '#b6ffd9', 'albums']].map(([t, d, icon, g, c3, act]) => `
       <div class="entry" style="--c1:${g.split(',')[0]};--c2:${g.split(',')[1]};--c3:${c3}" data-act="${act}"><div class="bg"></div><div class="deco"></div><div class="ic">${ic(icon, 20)}</div><div class="t">${t}</div><div class="d">${d}</div><div class="go">${ic('play', 15)}</div></div>`).join('')}
   </div>
   ${store.resume.length ? `${sec('继续播放', '查看全部', 'recent')}
@@ -347,8 +505,9 @@ VIEWS.home = () => `
       <div class="rs" data-act="resume" data-arg="${id}">${trackCover(s, 56, 10)}<div class="meta"><div class="t">${esc(s.t)}</div><div class="a">${esc(s.a)}</div><div class="pg"><span class="num">${mmss(pos)}</span><div class="bar"><i style="width:${pos / s.d * 100}%"></i></div></div></div><span class="ib">${ic('play', 16)}</span></div>`; }).join('')}
   </div>` : ''}
   ${sec('最近添加', '查看全部', 'albums')}
-  <div class="grid">${ALBUMS.slice(0, 6).map(albumCell).join('')}</div>
+  <div class="grid">${recent.list.length ? recent.list.map(albumCell).join('') : '<div class="empty">暂无专辑</div>'}</div>
 </div>`;
+};
 
 VIEWS.library = () => `
 <div class="page split">
@@ -373,7 +532,7 @@ VIEWS.albums = () => {
   <div class="page-head"><div><h1>专辑</h1><p>${list.length} 张专辑 · 按${A.sort === 'artist' ? '歌手' : A.sort === 'year' ? '年份' : '专辑名'}排序</p></div>
     ${headActions(btn('专辑名', 'sort', 'sm' + (A.sort === 'title' ? ' primary' : ''), 'albumsort', 'title'), btn('歌手', 'artist', 'sm' + (A.sort === 'artist' ? ' primary' : ''), 'albumsort', 'artist'), btn('年份', 'clock', 'sm' + (A.sort === 'year' ? ' primary' : ''), 'albumsort', 'year'), btn('', A.view === 'grid' ? 'list' : 'grid', 'icon sm', 'albumview', A.view === 'grid' ? 'list' : 'grid'))}</div>
   <div class="chips" style="margin-bottom:16px">${['全部', '2025', '2024', '2023', '2022', '2021', 'Hi-Res', 'DSD'].map(t => chip(t, '', A.chip === t, 'albumchip', t)).join('')}</div>
-  <div class="pbody">${A.view === 'grid' ? `<div class="grid" style="grid-template-columns:repeat(6,1fr)">${vgrid(list, albumCell, 'albums')}</div>`
+  <div class="pbody">${A.view === 'grid' ? vgrid(list, albumCell, 'albums')
     : vtable(list.map(a => ({ ...a, d: a.n * 210, size: '' })).map(a => S(a.t, a.a, a.t, a.d, a.fmt, a.q, '')), { markNow: false }, 'albums')}</div>
 </div>`;
 };
@@ -408,9 +567,7 @@ VIEWS.artists = () => {
   <div class="page-head"><div><h1>歌手</h1><p>${list.length} 位歌手</p></div>
     ${headActions(btn('歌曲数', 'sort', 'sm' + (store.artists.sort === 'songs' ? ' primary' : ''), 'artistsort', 'songs'), btn('专辑数', 'album', 'sm' + (store.artists.sort === 'albums' ? ' primary' : ''), 'artistsort', 'albums'), btn('名称', 'text', 'sm' + (store.artists.sort === 'name' ? ' primary' : ''), 'artistsort', 'name'))}</div>
   <div class="pbody">
-    <div class="grid" style="grid-template-columns:repeat(6,1fr)">
-      ${vgrid(list, ar => `<div class="cell" data-act="open-artist" data-arg="${esc(ar.name)}" style="text-align:center"><div class="art-av" style="--c1:${ar.pal[0]};--c3:${ar.pal[1]};width:100%;height:auto;aspect-ratio:1;border:0;font-size:44px;box-shadow:none">${esc(ar.name[0] || '?')}</div><div class="t">${esc(ar.name)}</div><div class="m num">${ar.songs} 首 · ${ar.albums} 张专辑</div></div>`, 'artists')}
-    </div>
+    ${vgrid(list, ar => `<div class="cell" data-act="open-artist" data-arg="${esc(ar.name)}" style="text-align:center"><div class="art-av" style="--c1:${ar.pal[0]};--c3:${ar.pal[1]};width:100%;height:auto;aspect-ratio:1;border:0;font-size:44px;box-shadow:none">${esc(ar.name[0] || '?')}</div><div class="t">${esc(ar.name)}</div><div class="m num">${ar.songs} 首 · ${ar.albums} 张专辑</div></div>`, 'artists')}
   </div>
 </div>`;
 };
@@ -420,14 +577,14 @@ VIEWS.artist = () => {
   const ar = (d && d.artist) || ARTISTS.find(x => x.name === store.params.name || x.id === store.params.id) || { id: store.params.id, name: store.params.name || '加载中…', albums: 0, songs: 0, pal: PALS[0], coverId: null, bio: '' };
   const songs = (d && d.tracks && d.tracks.length) ? d.tracks : allSongs().filter(s => s.a === ar.name).slice(0, 10);
   const albums = (d && d.albums && d.albums.length) ? d.albums : ALBUMS.filter(a => a.a === ar.name);
-  const tab = store.params.tab || '歌曲', following = store.follow.has(ar.id);
+  const tab = store.params.tab || '歌曲';
   return `
 <div class="page split" style="padding-top:14px">
   <div class="art-banner" style="--c1:${ar.pal[0]};--c2:${ar.pal[1]}"><i style="width:200px;height:200px;left:12%;top:-60px;background:#fff"></i><i style="width:260px;height:260px;right:10%;top:-80px;background:${ar.pal[0]}"></i></div>
   <div class="art-row"><div class="art-av" style="--c1:${ar.pal[0]};--c3:${ar.pal[1]}">${ar.name[0]}</div>
     <div style="padding-bottom:6px"><div class="eyebrow">歌手</div><h1 style="font-size:32px;line-height:42px;font-weight:700;margin:4px 0 8px">${ar.name}</h1>
       <div style="font-size:13px;color:var(--text-2)">${ar.songs} 首歌 · ${ar.albums} 张专辑 · ${ar.bio}</div></div>
-    <div class="head-actions" style="padding-bottom:6px">${btn('播放全部', 'play', 'primary', 'playall', 'ar:' + ar.id)}${btn(following ? '已关注' : '关注', following ? 'check' : 'plus', '', 'follow', ar.id)}</div>
+    <div class="head-actions" style="padding-bottom:6px">${btn('播放全部', 'play', 'primary', 'playall', 'ar:' + ar.id)}</div>
   </div>
   <div class="tabs">${['歌曲', '专辑', '简介'].map(t => `<span class="${tab === t ? 'on' : ''}" data-act="artisttab" data-arg="${t}">${t}</span>`).join('')}</div>
   <div class="pbody" style="margin-top:-6px">
@@ -565,7 +722,7 @@ VIEWS.favorites = () => {
     ${headActions(btn('播放全部', 'play', 'primary', 'playall', 'fav'))}</div>
   <div class="tabs">${['歌曲', '专辑'].map(t => `<span class="${tab === t ? 'on' : ''}" data-act="favtab" data-arg="${t}">${t}</span>`).join('')}</div>
   <div class="pbody">${tab === '歌曲' ? (songs.length ? vtable(songs, { cover: true, markNow: true }, 'favorites') : '<div class="empty">还没有收藏歌曲</div>')
-    : `<div class="grid" style="grid-template-columns:repeat(6,1fr);margin-top:14px">${albums.map(albumCell).join('') || '<div class="empty">还没有收藏专辑</div>'}</div>`}</div>
+    : (albums.length ? `<div style="margin-top:14px">${vgrid(albums, albumCell, 'favorites')}</div>` : '<div class="empty">还没有收藏专辑</div>')}</div>
 </div>`;
 };
 
@@ -618,9 +775,7 @@ VIEWS.playlists = () => `
   <div class="page-head"><div><h1>歌单</h1><p>${store.playlists.length} 个歌单 · 来自 NAS 音乐库</p></div>
     ${headActions(btn('新建歌单', 'plus', 'primary', 'newpl'))}</div>
   <div class="pbody">
-    <div class="grid" style="grid-template-columns:repeat(6,1fr)">
-      ${store.playlists.map(p => `<div class="cell" data-act="open-playlist" data-arg="${p.id}">${mosaicHTML(p.songs)}<div class="t">${esc(p.t)}</div><div class="m num">${p.songs.length || p.n || 0} 首</div></div>`).join('')}
-    </div>
+    ${vgrid(store.playlists, p => `<div class="cell" data-act="open-playlist" data-arg="${p.id}">${mosaicHTML(p.songs || [])}<div class="t">${esc(p.t)}</div><div class="m num">${(p.songs || []).length || p.n || 0} 首</div></div>`, 'playlists')}
   </div>
 </div>`;
 
@@ -671,9 +826,9 @@ VIEWS.search = () => {
       <div class="sec">热门风格</div><div class="chips">${genreRows().slice(0, 6).map(({ name: n }) => `<span class="chip" data-act="searchq" data-arg="${esc(n)}">${esc(n)}</span>`).join('')}</div></div>`
     : `<div class="tabs">${['歌曲', '专辑', '歌手', '歌单'].map(t => `<span class="${tab === t ? 'on' : ''}" data-act="searchtab" data-arg="${t}">${t}<b class="num" style="margin-left:6px;font-weight:400;color:var(--text-3)">${cnt[t]}</b></span>`).join('')}</div>
       <div class="pbody">${tab === '歌曲' ? (songs.length ? vtable(songs, { cover: true, markNow: true }, 'search') : '<div class="empty">没有匹配的歌曲</div>')
-      : tab === '专辑' ? `<div class="grid" style="grid-template-columns:repeat(6,1fr);margin-top:14px">${albums.map(albumCell).join('') || '<div class="empty">没有匹配的专辑</div>'}</div>`
-      : tab === '歌手' ? `<div class="grid" style="grid-template-columns:repeat(6,1fr);margin-top:14px">${artists.map(ar => `<div class="cell" data-act="open-artist" data-arg="${esc(ar.name)}" style="text-align:center"><div class="art-av" style="--c1:${ar.pal[0]};--c3:${ar.pal[1]};width:100%;height:auto;aspect-ratio:1;border:0;font-size:44px">${esc(ar.name[0] || '?')}</div><div class="t">${hl(ar.name)}</div><div class="m num">${ar.songs} 首</div></div>`).join('') || '<div class="empty">没有匹配的歌手</div>'}</div>`
-        : `<div class="grid" style="grid-template-columns:repeat(6,1fr);margin-top:14px">${pls.map(p => `<div class="cell" data-act="open-playlist" data-arg="${p.id}">${mosaicHTML(p.songs || [])}<div class="t">${hl(p.t)}</div><div class="m num">${p.n || (p.songs || []).length} 首</div></div>`).join('') || '<div class="empty">没有匹配的歌单</div>'}</div>`}</div>`}
+      : tab === '专辑' ? (albums.length ? `<div style="margin-top:14px">${vgrid(albums, albumCell, 'search')}</div>` : '<div class="empty">没有匹配的专辑</div>')
+      : tab === '歌手' ? (artists.length ? `<div style="margin-top:14px">${vgrid(artists, ar => `<div class="cell" data-act="open-artist" data-arg="${esc(ar.name)}" style="text-align:center"><div class="art-av" style="--c1:${ar.pal[0]};--c3:${ar.pal[1]};width:100%;height:auto;aspect-ratio:1;border:0;font-size:44px">${esc(ar.name[0] || '?')}</div><div class="t">${hl(ar.name)}</div><div class="m num">${ar.songs} 首</div></div>`, 'search')}</div>` : '<div class="empty">没有匹配的歌手</div>')
+        : (pls.length ? `<div style="margin-top:14px">${vgrid(pls, p => `<div class="cell" data-act="open-playlist" data-arg="${p.id}">${mosaicHTML(p.songs || [])}<div class="t">${hl(p.t)}</div><div class="m num">${p.n || (p.songs || []).length} 首</div></div>`, 'search')}</div>` : '<div class="empty">没有匹配的歌单</div>')}</div>`}
 </div>`;
 };
 
@@ -695,13 +850,9 @@ VIEWS.settings = () => {
       ${row2('高级动画', '封面呼吸、歌词滚动与转场动效', sw(s.anim, 'toggle', 'anim'))}
       ${row2('音频频谱', '播放页底部频谱样式', seg(['常规', '点阵', '彩色波形', '彩色分段', '跟随背景'], s.spectrum, 'setopt:spectrum'))}
       ${row2('频谱配色', '频谱条颜色来源', seg(['跟随主题色', '跟随封面', '单色'], s.specColor, 'setopt:specColor'))}
-      ${row2('界面语言', '重启后生效', seg(['简体中文', '繁體中文', 'English'], s.lang, 'setopt:lang'))}
+      ${row2('界面语言', '更多语言即将支持', `<span style="display:flex;align-items:center;gap:8px"><span class="seg" style="opacity:.55;cursor:default"><span class="on">简体中文</span><span>繁體中文</span><span>English</span></span><span class="tag">即将支持</span></span>`)}
     </div>`,    播放: `
     <div class="card2">
-      ${row2('播放音质', '网络较差时自动降级', seg(['原档', '高品质', '标准'], s.quality, 'setopt:quality'))}
-      ${row2('转码格式', '服务器端转码输出', seg(['FLAC', 'AAC', 'MP3'], s.trans, 'setopt:trans'))}
-      ${row2('自动缓存', '播放过的歌曲缓存到本地，容量上限', seg(['关闭', '1 GB', '5 GB', '20 GB'], s.autoCache === 0 ? '关闭' : s.autoCache + ' GB', 'setopt:autoCache'))}
-      ${row2('网络切换', 'Wi-Fi 用原档，移动网络用高品质', sw(s.cache, 'toggle', 'cache'))}
       ${row2('响度均衡', '统一不同歌曲的音量', sw(s.loudness, 'toggle', 'loudness'))}
     </div>
     <div class="card2" style="padding:14px 16px">
@@ -713,7 +864,6 @@ VIEWS.settings = () => {
     <div class="card2">
       ${row2('歌词提前 / 延后', '整体偏移，修正不同源的时间轴', `<span style="display:flex;align-items:center;gap:8px"><span class="btn sm icon" data-act="lrcstep" data-arg="-1">${ic('minus', 14)}</span><span class="num" style="width:56px;text-align:center;font-size:13px">${s.lrcOffset > 0 ? '+' : ''}${Math.round(s.lrcOffset * 1000)} ms</span><span class="btn sm icon" data-act="lrcstep" data-arg="1">${ic('plus', 14)}</span></span>`)}
       ${row2('歌词字号', '播放页歌词大小', `<span style="display:flex;align-items:center;gap:8px"><span class="btn sm icon" data-act="lrcsize" data-arg="-1">${ic('minus', 14)}</span><span class="num" style="width:40px;text-align:center;font-size:13px">${s.lrcSize}</span><span class="btn sm icon" data-act="lrcsize" data-arg="1">${ic('plus', 14)}</span></span>`)}
-      ${row2('显示翻译', '双语歌词（需要歌词源提供）', sw(s.lrcTr, 'toggle', 'lrcTr'))}
       ${row2('重置', '恢复默认歌词设置', btn('重置', 'refresh', 'sm', 'lrcreset'))}
     </div>`,
     音乐库: `
@@ -766,33 +916,15 @@ VIEWS.musicset = () => {
 </div>`;
 };
 
-VIEWS.users = () => `
-<div class="page split">
-  <div class="page-head"><div><h1>用户管理</h1><p>${store.users.length} 个账号 · 每人独立的收藏、歌单与播放记录</p></div>
-    ${headActions(btn('添加用户', 'plus', 'primary', 'adduser'))}</div>
-  <div class="pbody">
-  <div class="card2">
-    ${store.users.map((u, i) => row2(`<span style="display:flex;align-items:center;gap:10px"><span class="av" style="width:30px;height:30px;font-size:13px">${u.n[0]}</span>${esc(u.n)}${u.on ? ' <span class="tag accent">当前</span>' : ''}</span>`, `${u.r} · ${u.t}`, `<span style="display:flex;gap:6px">${btn(u.on ? '已登录' : '切换', 'user', 'sm' + (u.on ? '' : ' primary'), 'switchuser', u.n)}${btn('权限', 'lock', 'sm', 'toast', '已打开 ' + u.n + ' 的权限设置')}</span>`)).join('')}
-  </div>
-  <div class="card2">
-    ${row2('多设备同步', '收藏、歌单与播放位置跨设备同步', sw(true, 'toast', '已开启多设备同步'))}
-  </div>
-  </div>
-</div>`;
-
 VIEWS.srvset = () => `
 <div class="page split">
-  <div class="page-head"><div><h1>服务器设置</h1><p>${esc(store.serverName || 'fnOS')}</p></div>
+  <div class="page-head"><div><h1>服务器信息</h1><p>${esc(store.serverName || 'fnOS')}</p></div>
     ${headActions(btn('重新连接', 'refresh', '', 'reconnect'))}</div>
   <div class="pbody">
   <div class="card2">
     ${row2('连接方式', '根据服务器地址和 DNS 解析结果识别', `<span class="tag">${esc(store.serverConnectionType || '—')}</span>`)}
     ${row2('服务器地址', 'fnOS 音乐服务地址', `<span class="field" style="width:280px;margin:0"><span>${esc(store.serverBase || '—')}</span></span>`)}
     ${row2('连接状态', '', `<span class="tag accent">${esc(store.conn)}</span>`)}
-  </div>
-  <div class="card2">
-    ${row2('转码', '服务器端转码 · 上限 ' + esc(store.set.bitrate), seg(['原档', '320k', '192k', '128k'], store.set.bitrate, 'setopt:bitrate'))}
-    ${row2('缓存目录', '/nas/music/下载 · 已用 3.2 GB', btn('清理', 'trash', 'sm', 'toast', '已清理 1.1 GB 缓存'))}
   </div>
   </div>
 </div>`;
@@ -801,9 +933,8 @@ VIEWS.srvset = () => `
 function immersiveHTML() {
   const s = songById(store.now) || SONGS[0] || NO_SONG, st = store.set;
   const pos = store.pos + st.lrcOffset;
-  const L = store.lyrics || { main: [], trans: [] };
+  const L = store.lyrics || { main: [] };
   const rows = L.main && L.main.length ? L.main : LYRICS;
-  const trans = L.trans && L.trans.length ? L.trans : LYRICS_EN;
   let cur = -1; rows.forEach((l, i) => { if (pos >= l[0]) cur = i; });
   store.lrcIdx = cur;
   const bars = spectrumBars();
@@ -825,11 +956,10 @@ function immersiveHTML() {
       <div class="tools"><span class="lbl">歌词</span>
         <span class="ib" data-act="lrcstep" data-arg="-1" title="歌词延后">${ic('minus', 14)}</span><span class="val num">${st.lrcOffset > 0 ? '+' : ''}${Math.round(st.lrcOffset * 1000)}ms</span><span class="ib" data-act="lrcstep" data-arg="1" title="歌词提前">${ic('plus', 14)}</span>
         <span class="ib" data-act="lrcsize" data-arg="-1" title="缩小">${ic('text', 14)}</span><span class="ib" data-act="lrcsize" data-arg="1" title="放大">${ic('text', 16)}</span>
-        <span class="ib${st.lrcTr ? ' on' : ''}" data-act="toggle" data-arg="lrcTr" title="翻译">${ic('globe', 14)}</span>
         <span class="sp"></span><span class="btn sm ghost" data-act="lrcreset">重置</span>
       </div>
       <div class="lyrics" style="font-size:${st.lrcSize}px" data-lyrics>
-        ${rows.length ? rows.map((l, i) => `<p class="${i === cur ? 'cur' : Math.abs(i - cur) === 1 ? 'near' : ''}" data-act="seek" data-arg="${l[0]}" title="${mmss(l[0])}">${esc(l[1] || '♪')}</p>${st.lrcTr && trans[i] ? `<p class="tr${i === cur ? ' near' : ''}">${esc(trans[i])}</p>` : ''}`).join('') : '<p class="near">暂无歌词</p>'}
+        ${rows.length ? rows.map((l, i) => `<p class="${i === cur ? 'cur' : Math.abs(i - cur) === 1 ? 'near' : ''}" data-act="seek" data-arg="${l[0]}" title="${mmss(l[0])}">${esc(l[1] || '♪')}</p>`).join('') : '<p class="near">暂无歌词</p>'}
       </div>
     </div>
   </div>
@@ -929,7 +1059,7 @@ function ctxHTML() {
     ];
   };
   const body = c.kind === 'song' ? song() : c.kind === 'album' ? [it('播放全部', 'play', 'playall', c.id), it('加入播放列表', 'queue', 'queueadd', c.id), it('收藏专辑', 'heart', 'favalbum', c.id), it('添加到歌单…', 'playlist', 'addpl', c.id), '<div class="sep"></div>', it('查看歌手', 'artist', 'open-artist', (ALBUMS.find(a => a.id === c.id) || {}).a || ''), it('专辑信息', 'info', 'info', c.id)]
-    : c.kind === 'artist' ? [it('播放全部', 'play', 'playall', 'artist:' + c.id), it('关注', 'plus', 'follow', (ARTISTS.find(a => a.name === c.id) || {}).id || 'ar1')]
+    : c.kind === 'artist' ? [it('播放全部', 'play', 'playall', 'artist:' + c.id)]
     : c.kind === 'playlist' ? [it('播放全部', 'play', 'playall', 'pl:' + c.id), it('加入播放列表', 'queue', 'queueadd', 'pl:' + c.id), it('重命名', 'edit', 'renamepl', c.id), it('删除歌单', 'trash', 'delpl', c.id)]
     : c.kind === 'user' ? [it('切换账号', 'user', 'login'), it('账号设置', 'settings', 'nav', 'settings'), it('退出登录', 'lock', 'logout')]
     : [it('刷新', 'refresh', 'rerender'), it('音乐漫游', 'sparkle', 'roam'), it('新建歌单', 'plus', 'newpl')];
@@ -995,7 +1125,6 @@ function modalHTML() {
     case 'info': body = `<div class="kv">${(m.rows || []).map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>`; break;
     case 'shortcuts': body = `<div class="kv">${[['Ctrl K', '命令面板'], ['Ctrl F', '搜索'], ['Space', '播放 / 暂停'], ['← / →', '上一首 / 下一首'], ['Ctrl P', '播放列表'], ['L', '沉浸播放页'], ['Ctrl ,', '设置'], ['Esc', '关闭浮层'], ['右键', '上下文菜单']].map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`; break;
     case 'addfolder': body = `<p>输入 NAS 上的音乐目录路径。</p>${field('path', '/nas/music/新目录', '')}`; break;
-    case 'adduser': body = `<p>新用户将拥有独立的收藏、歌单与播放记录。</p>${field('name', '用户名', '')}`; break;
   }
   const ok = m.type === 'confirm' ? (m.ok || '确定') : m.type === 'info' || m.type === 'shortcuts' || m.type === 'addpl' ? '' : (m.ok || '确定');
   return `
@@ -1110,15 +1239,33 @@ function updateStatusAction() {
   return btn('检查', 'refresh', 'sm', 'updatecheck');
 }
 
+function fmtLoadedAt(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  return sameDay ? `今天 ${hm}` : `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
 /* ============ 路由与渲染 ============ */
-const NAV_OF = { home: 'home', library: 'library', albums: 'albums', album: 'albums', artists: 'artists', artist: 'artists', genres: 'genres', genre: 'genres', folders: 'folders', favorites: 'favorites', playlists: 'playlists', playlist: 'playlists', recent: 'recent', search: 'search', settings: 'settings', musicset: 'musicset', users: 'users', srvset: 'srvset' };
-const SCREENS = ['design-system', 'home', 'library', 'albums', 'album', 'artist', 'playlist', 'folders', 'search', 'settings', 'genres', 'genre', 'favorites', 'playlists', 'recent', 'musicset', 'users', 'srvset'];
+const NAV_OF = { home: 'home', library: 'library', albums: 'albums', album: 'albums', artists: 'artists', artist: 'artists', genres: 'genres', genre: 'genres', folders: 'folders', favorites: 'favorites', playlists: 'playlists', playlist: 'playlists', recent: 'recent', search: 'search', settings: 'settings', musicset: 'musicset', srvset: 'srvset' };
+const SCREENS = ['design-system', 'home', 'library', 'albums', 'album', 'artist', 'playlist', 'folders', 'search', 'settings', 'genres', 'genre', 'favorites', 'playlists', 'recent', 'musicset', 'srvset'];
 const OVERLAYS = { palette: paletteHTML, queue: drawerHTML, player: immersiveHTML, login: loginHTML, modal: modalHTML };
 
 /* 设置快照变化就防抖落盘（store.set / theme / accent 原来从不持久化） */
 let settingsSnap = '', settingsTimer = 0;
+function settingsSnapshot() {
+  return {
+    set: store.set,
+    theme: store.theme,
+    accent: store.accent,
+    history: (store.search.history || []).slice(0, 12)
+  };
+}
 function persistSettings() {
-  const snap = JSON.stringify({ set: store.set, theme: store.theme, accent: store.accent });
+  const snap = JSON.stringify(settingsSnapshot());
   if (snap === settingsSnap) return;
   settingsSnap = snap;
   if (!FN.hasTauri) return;
@@ -1129,22 +1276,32 @@ async function restoreSettings() {
   const s = await FN.loadSettings();
   if (!s || typeof s !== 'object') return;
   if (s.set && typeof s.set === 'object') Object.assign(store.set, s.set);
+  // 清理旧版本遗留的占位/已移除字段
+  ['lang', 'lrcTr', 'quality', 'trans', 'bitrate', 'cache', 'autoCache'].forEach(k => { delete store.set[k]; });
   if (s.theme) store.theme = s.theme;
+  // 兼容旧设置：只存过 theme、没有 set.theme 的版本
+  if (s.theme && !(s.set && s.set.theme)) store.set.theme = s.theme;
   if (s.accent) store.accent = s.accent;
-  settingsSnap = JSON.stringify({ set: store.set, theme: store.theme, accent: store.accent });
+  if (Array.isArray(s.history)) {
+    store.search.history = s.history.filter(h => typeof h === 'string' && h.trim()).slice(0, 12);
+  }
+  settingsSnap = JSON.stringify(settingsSnapshot());
 }
 
 function render() {
   const libraryBlocked = FN.hasTauri && store.libraryStatus !== 'ready';
   const view = VIEWS[store.route] ? store.route : 'home';
+  store.theme = resolvedTheme();
   document.documentElement.dataset.theme = store.theme;
   document.documentElement.dataset.accent = store.accent;
+  document.documentElement.dataset.glass = store.set.glass ? 'on' : 'off';
+  document.documentElement.dataset.anim = store.set.anim ? 'on' : 'off';
   $('#win').classList.toggle('bare', store.bare);
   renderTitlebar();
   $('#sidebar').innerHTML = sidebarHTML();
   try {
     const state = vstate[view];
-    if (state) { delete state.gridSize; delete state.renderedTop; }
+    if (state) { state.gridActive = false; delete state.renderedTop; }
     $('#content').innerHTML = libraryBlocked
       ? `<div class="page"><p>${({ loading: '正在加载音乐库…', unavailable: '音乐库暂不可用', 'signed-out': '请登录以访问音乐库' })[store.libraryStatus]}</p></div>`
       : VIEWS[view]();
@@ -1153,9 +1310,12 @@ function render() {
       const st = vstate[view] ||= { top: 0 };
       page.dataset.vkey = view;
       const scrollEl = page.querySelector('.pbody:not(.sub)') || page;
-      scrollEl.scrollTop = st.top;
+      const wantTop = st.top;
+      scrollEl.scrollTop = wantTop;
       scrollEl.classList.toggle('scrolled', scrollEl.scrollTop > 0);
       st.h = scrollEl.clientHeight;
+      // 网格：实测行高并校正窗口；占位撑起后再按原位置落位（否则会被短页面夹住）
+      syncGrid(st, page, wantTop);
     }
   } catch (e) {
     if (FN && FN.reportErr) FN.reportErr('RENDER_ERR view=' + view + ' ' + (e.message || e) + ' | ' + (e.stack || '').split('\n')[1]);
@@ -1188,6 +1348,21 @@ function render() {
   if (store.route === 'search' && document.activeElement !== $('#q')) { const q = $('#q'); if (q && store.keepFocus) q.focus(); }
 }
 const rerender = () => { render(); persistSettings(); };
+
+/* 系统配色变化：只在「跟随系统」时生效，手动暗色 / 亮色不被覆盖。 */
+if (window.matchMedia) {
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onScheme = () => {
+      if (store.set.theme !== 'auto') return;
+      store.theme = systemTheme();
+      document.documentElement.dataset.theme = store.theme;
+      rerender();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onScheme);
+    else if (mq.addListener) mq.addListener(onScheme);
+  } catch (e) { /* 环境不支持时忽略 */ }
+}
 
 /* ============ 行为 ============ */
 let toastTimer = 0;
@@ -1451,7 +1626,6 @@ const ACT = {
       rerender();
     });
   },
-  follow: a => { store.follow.has(a) ? store.follow.delete(a) : store.follow.add(a); toast(store.follow.has(a) ? '已关注' : '已取消关注'); rerender(); },
   resume: a => { const r = store.resume.find(x => x[0] === a); play(a, r ? r[1] : 0); rerender(); },
   playall: a => { const ids = idsOf(a); if (ids.length) { setQueue(ids, ids[0]); toast('已播放 ' + ids.length + ' 首'); rerender(); } else toast('没有可播放的歌曲'); },
   queueadd: a => { const ids = idsOf(a); store.queue = store.queue.concat(ids.filter(x => !store.queue.includes(x))); toast('已加入 ' + ids.length + ' 首'); FN.scheduleSave(); rerender(); },
@@ -1532,10 +1706,10 @@ const ACT = {
     });
   },
   toast: a => { toast(a); rerender(); },
-  theme: () => { store.theme = store.theme === 'dark' ? 'light' : 'dark'; rerender(); },
+  theme: () => { const t = store.theme === 'dark' ? 'light' : 'dark'; store.set.theme = t; store.theme = t; rerender(); },
   accent: () => { const k = ACCENTS.map(a => a[0]), i = k.indexOf(store.accent); store.accent = k[(i + 1) % k.length]; rerender(); },
   setaccent: a => { store.accent = a; rerender(); },
-  settheme: a => { store.set.theme = { 暗色: 'dark', 亮色: 'light', 跟随系统: 'auto' }[a]; if (a !== '跟随系统') store.theme = store.set.theme; else toast('已跟随系统主题'); rerender(); },
+  settheme: a => { store.set.theme = { 暗色: 'dark', 亮色: 'light', 跟随系统: 'auto' }[a] || 'dark'; store.theme = resolvedTheme(); rerender(); },
   toggle: a => {
     store.set[a] = !store.set[a];
     if (a === 'eq' || a === 'loudness') syncEq();
@@ -1543,10 +1717,7 @@ const ACT = {
   },
   setopt: a => {
     const [k, v] = a.split(':');
-    if (k === 'autoCache') store.set.autoCache = v === '关闭' ? 0 : parseInt(v);
-    else if (k === 'bitrate') store.set.bitrate = v;
-    else store.set[k] = v;
-    if (k === 'quality') toast('播放音质：' + v);
+    store.set[k] = v;
     rerender();
   },
   settab: a => { store.set.tab = a; rerender(); },
@@ -1554,7 +1725,7 @@ const ACT = {
   eqreset: () => { store.set.eqBands = EQ_BANDS.slice(); store.set.eqPreset = '自定义'; syncEq(); rerender(); },
   lrcstep: a => { store.set.lrcOffset = Math.round(Math.max(-10, Math.min(10, store.set.lrcOffset + (+a) * 0.1)) * 10) / 10; rerender(); },
   lrcsize: a => { store.set.lrcSize = Math.max(13, Math.min(32, store.set.lrcSize + (+a))); rerender(); },
-  lrcreset: () => { store.set.lrcOffset = 0; store.set.lrcSize = 19; store.set.lrcTr = false; toast('歌词设置已重置'); rerender(); },
+  lrcreset: () => { store.set.lrcOffset = 0; store.set.lrcSize = 19; toast('歌词设置已重置'); rerender(); },
   artisttab: a => { store.params.tab = a; rerender(); },
   favtab: a => { store.params.tab = a; rerender(); },
   libchip: a => { store.lib.chip = a; rerender(); },
@@ -1714,9 +1885,7 @@ const ACT = {
   // 移除文件夹：服务端 folder-view 的目录来自 shared-library（授权音乐库），
   // 不是客户端可增删的列表 —— 所以这里的「移除」只退出当前目录，不动服务端。
   rmfolder: a => { store.folderPath = ''; store.folderTree = null; rerender(); },
-  adduser: () => { store.modal = { type: 'adduser', title: '添加用户' }; rerender(); },
   rmfolder: a => { store.modal = { type: 'confirm', title: '移除文件夹', text: `确定从音乐库移除「${a}」？歌曲文件不会被删除。`, ok: '移除', onok: 'rmfolder', arg: a }; rerender(); },
-  switchuser: a => { store.users.forEach(u => u.on = u.n === a); store.login.user = a; toast('已切换到 ' + a); rerender(); },
   reconnect: () => {
     if (!FN.hasTauri) { store.online = true; store.conn = '已连接'; toast('已重新连接'); return rerender(); }
     if (store.libraryStatus === 'loading') return;
@@ -1810,7 +1979,6 @@ const ACT = {
       ACT.folderopen(p);
       return;
     }
-    if (m.type === 'adduser') { if (!val('name')) return toast('请输入用户名'); store.users.push({ n: val('name'), r: '家庭成员', t: '独立账号', on: false }); store.modal = null; toast('已添加用户 ' + val('name')); rerender(); return; }
     if (m.type === 'confirm') { const fn = ACT[m.onok]; store.modal = null; if (fn) { fn(m.arg); } return; }
     store.modal = null; rerender();
   },
@@ -2032,6 +2200,7 @@ function paintPos() {
   });
 }
 /* 播放时钟：只更新数字与进度，不整页重绘 */
+let mediaTick = 0;
 setInterval(() => {
   if (!store.playing) return;
   const s = songById(store.now); if (!s || !s.d) return;
@@ -2040,6 +2209,8 @@ setInterval(() => {
     const t = FN.tickReal();
     // 加载/拖动/拆流期间 currentTime 会瞬时读到 0，别用它把已知位置冲掉
     if (t != null && (t > 0 || store.pos === 0)) store.pos = t;
+    // 系统媒体面板的进度不会自己走：每 2 秒同步一次时间轴（切歌/暂停已有即时上报）
+    if (++mediaTick % 2 === 0) FN.updateMediaSession();
   } else store.pos += 1;
   // 真实播放由 audio 的 ended 事件推进；这里只兜底 mock 时钟（P1-7）
   if (!FN.hasTauri && store.pos >= s.d) { next(true); rerender(); return; }
@@ -2106,21 +2277,21 @@ function boot() {
   if (FN.hasTauri) {
     // 生产环境：首帧前清掉原型 mock 的播放态 / 队列 / 歌单 / 收藏，避免真实数据到达前显示假数据
     store.now = null; store.pos = 0; store.playing = false;
-    store.queue = []; store.past = []; store.favs = new Set(); store.follow = new Set();
+    store.queue = []; store.past = []; store.favs = new Set();
     store.playlists = []; store.recent = []; store.resume = [];
     store.search.q = ''; store.search.history = [];
-    store.users = [{ n: store.login.user, r: '当前用户', t: '', on: true }];
   }
-  const S0 = { '01-home-dark': ['home', {}, 'home'], '02-library-songs': ['library', {}, 'library'], '03-albums': ['albums', {}, 'albums'], '04-album-detail': ['album', { id: 'a1' }, 'albums'], '05-artist-detail': ['artist', { name: '林深见鹿' }, 'artists'], '06-playlist-detail': ['playlist', { id: 'p1' }, 'playlists'], '07-folders': ['folders', {}, 'folders'], '08-search': ['search', { q: '落日飞行' }, 'search'], '09-command-palette': ['home', {}, 'home', 'palette'], '10-player-lyrics': ['home', {}, 'home', 'player'], '11-player-queue': ['home', {}, 'home', 'queue'], '12-settings': ['settings', {}, 'settings'], '14-login': ['home', {}, 'home', 'login'], '15-home-light': ['home', {}, 'home', null, 'light'], '16-player-light': ['home', {}, 'home', 'player', 'light'], '18-artists': ['artists', {}, 'artists'], '19-genres': ['genres', {}, 'genres'], '20-favorites': ['favorites', {}, 'favorites'], '21-playlists': ['playlists', {}, 'playlists'], '22-recent': ['recent', {}, 'recent'], '23-musicset': ['musicset', {}, 'musicset'], '24-users': ['users', {}, 'users'], '25-srvset': ['srvset', {}, 'srvset'] };
+  const S0 = { '01-home-dark': ['home', {}, 'home'], '02-library-songs': ['library', {}, 'library'], '03-albums': ['albums', {}, 'albums'], '04-album-detail': ['album', { id: 'a1' }, 'albums'], '05-artist-detail': ['artist', { name: '林深见鹿' }, 'artists'], '06-playlist-detail': ['playlist', { id: 'p1' }, 'playlists'], '07-folders': ['folders', {}, 'folders'], '08-search': ['search', { q: '落日飞行' }, 'search'], '09-command-palette': ['home', {}, 'home', 'palette'], '10-player-lyrics': ['home', {}, 'home', 'player'], '11-player-queue': ['home', {}, 'home', 'queue'], '12-settings': ['settings', {}, 'settings'], '14-login': ['home', {}, 'home', 'login'], '15-home-light': ['home', {}, 'home', null, 'light'], '16-player-light': ['home', {}, 'home', 'player', 'light'], '18-artists': ['artists', {}, 'artists'], '19-genres': ['genres', {}, 'genres'], '20-favorites': ['favorites', {}, 'favorites'], '21-playlists': ['playlists', {}, 'playlists'], '22-recent': ['recent', {}, 'recent'], '23-musicset': ['musicset', {}, 'musicset'], '25-srvset': ['srvset', {}, 'srvset'] };
   const cfg = FN.hasTauri ? null : S0[h];   // 原型截图路由只在无 Tauri 时生效
   if (h === '00-design-system') { store.route = 'design-system'; store.nav = ''; }
-  else if (cfg) { store.route = cfg[0]; store.params = cfg[1]; store.nav = cfg[2]; if (cfg[3]) store.overlay = cfg[3]; if (cfg[4]) store.theme = cfg[4]; if (cfg[1].q) store.search.q = cfg[1].q; }
+  else if (cfg) { store.route = cfg[0]; store.params = cfg[1]; store.nav = cfg[2]; if (cfg[3]) store.overlay = cfg[3]; if (cfg[4]) { store.theme = cfg[4]; store.set.theme = cfg[4]; } if (cfg[1].q) store.search.q = cfg[1].q; }
   else if (SCREENS.includes(h)) { store.route = h; store.nav = NAV_OF[h] || h; }
   else { store.route = 'home'; store.nav = 'home'; }
   render();
   // Tauri 环境：恢复会话并灌真实数据（覆盖 mock）
   if (FN.hasTauri) {
     FN.bindMediaSessionActions();
+    FN.bindSmtcActions();
     FN.appVersion().then(v => { store.appVersion = v; rerender(); });
     restoreSettings().then(() => {
       rerender();

@@ -219,11 +219,49 @@ const FN = (() => {
     const artists = (Array.isArray(a.artists) ? a.artists : []).map(x => (x && x.name) || '').filter(Boolean);
     const spec = (a.tracks && a.tracks[0] && a.tracks[0].audioSpec) || null;
     const y = a.originalReleaseYear != null ? String(a.originalReleaseYear) : (a.releaseDate ? String(a.releaseDate).slice(0, 4) : '');
+    // 服务端按 newTrackAddedAt 排序；不同版本字段名不一致，按优先级兜底
+    const addedAt = a.newTrackAddedAt != null ? a.newTrackAddedAt
+      : a.createdAt != null ? a.createdAt
+        : a.addedAt != null ? a.addedAt : null;
     return {
       id: a.guid, t: a.name || '未知专辑', a: artists.join(' / ') || '未知歌手',
       y, n: a.trackCount != null ? a.trackCount : (a.tracks ? a.tracks.length : 0),
       fmt: spec ? (spec.format || '').toUpperCase() : '', q: qualityOf(spec),
-      pal: PALS[hash(a.guid || a.name || '') % PALS.length], coverId: a.coverId || null
+      pal: PALS[hash(a.guid || a.name || '') % PALS.length], coverId: a.coverId || null,
+      addedAt
+    };
+  }
+
+  /* 入库时间 → 毫秒。兼容秒 / 毫秒时间戳与 ISO 字符串；无法识别返回 NaN。 */
+  function albumAddedAtMs(a) {
+    const v = a && a.addedAt;
+    if (typeof v !== 'number' && typeof v !== 'string') return NaN;
+    if (typeof v === 'string' && v.trim() === '') return NaN;
+    if (typeof v === 'number') return Number.isFinite(v) ? (v < 1e12 ? v * 1000 : v) : NaN;
+    const n = Number(v);
+    if (Number.isFinite(n)) return n < 1e12 ? n * 1000 : n;
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : NaN;
+  }
+
+  /* 首页「最近添加」：有入库时间就按时间倒序并统计本周；没有就回退原顺序。 */
+  function recentAlbums(list, opts = {}) {
+    const all = Array.isArray(list) ? list : [];
+    const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+    const days = Number.isFinite(opts.days) ? opts.days : 7;
+    const limit = Number.isFinite(opts.limit) ? opts.limit : 6;
+    const dated = [];
+    for (const a of all) {
+      const ms = albumAddedAtMs(a);
+      if (Number.isFinite(ms)) dated.push({ a, ms });
+    }
+    if (!dated.length) return { list: all.slice(0, limit), weekCount: null, total: all.length };
+    dated.sort((x, y) => y.ms - x.ms);
+    const cutoff = now - days * 86400000;
+    return {
+      list: dated.slice(0, limit).map(x => x.a),
+      weekCount: dated.filter(x => x.ms >= cutoff).length,
+      total: all.length
     };
   }
   function mapArtist(a) {
@@ -233,9 +271,29 @@ const FN = (() => {
   function mapPlaylist(p) { return { id: p.guid, t: p.name || '', n: p.trackCount || 0, pal: PALS[hash(p.guid || p.name || '') % PALS.length], d: '', coverId: p.coverId || null, songs: [] }; }
 
   /* ============ API 调用 ============ */
+  /* GET 遇到网络层失败按退避重试；POST / 写操作不自动重试（避免重复写入）。
+     服务端返回的业务错误码不在重试范围内（见 api 的下方判断）。 */
+  const RETRY_DELAYS = [300, 900];
+  async function withRetry(fn, opts = {}) {
+    const method = String(opts.method || 'GET').toUpperCase();
+    const delays = method === 'GET' ? (opts.delays || RETRY_DELAYS) : [];
+    const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+    let attempt = 0;
+    for (;;) {
+      try { return await fn(attempt); }
+      catch (e) {
+        if (attempt >= delays.length) throw e;
+        await sleep(delays[attempt]);
+        attempt += 1;
+      }
+    }
+  }
   async function api(method, path, query, body) {
     if (!invoke) throw new Error('FN: 无 Tauri 环境');
-    const env = await invoke('api', { method, path, query: query || null, body: body || null });
+    const env = await withRetry(
+      () => invoke('api', { method, path, query: query || null, body: body || null }),
+      { method }
+    );
     if (!env || typeof env.code !== 'number') throw new Error('响应格式错误');
     if (env.code !== 0) throw envelopeError(env.code, env.msg);
     return env.data;
@@ -297,7 +355,7 @@ const FN = (() => {
   async function savePlayback() {
     if (!hasTauri || store.libraryStatus !== 'ready') return;
     const pb = {
-      queue: store.queue.slice(0, 200),
+      queue: store.queue,
       current: store.now || '',
       position: Math.max(0, Math.round(store.pos || 0)),
       volume: store.vol / 100,
@@ -563,31 +621,45 @@ const FN = (() => {
     try {
       const d = await GET('/lyric/list', { trackGUID: guid });
       const list = (d && d.list) || [];
-      // source: 1=原文 2=翻译（实测字段）；有 translation 字段则一并取
+      // 纯播放器不提供歌词翻译：只取原文（source:1）
       const src = list.find(x => x.source === 1) || list[0];
-      const tr = list.find(x => x.source === 2) || (list.find(x => x.translation) || null);
       const main = parseLRC(src && src.content);
-      const trans = tr ? parseLRC(tr.content) : [];
-      // 翻译按时间对齐（取同一时刻的文本）
-      const aligned = main.map(([t]) => {
-        const hit = trans.find(([tt, txt]) => Math.abs(tt - t) < 0.35 && txt);
-        return hit ? hit[1] : '';
-      });
-      lyricCache[guid] = { main, trans: aligned };
+      lyricCache[guid] = { main };
       return lyricCache[guid];
     } catch (e) {
-      lyricCache[guid] = { main: [], trans: [] };
+      lyricCache[guid] = { main: [] };
       return lyricCache[guid];
     }
   }
   let lyricCache = {};
 
-  /* ============ 系统媒体控制（mediaSession） ============ */
-  /* WebView2 会把 navigator.mediaSession 映射到 Windows 的媒体面板（若宿主支持）。 */
+  /* ============ 系统媒体控制 ============
+     两条通道并存：
+     - 原生 SMTC（Rust 发布端，Windows）：可靠映射到系统面板与媒体键，优先使用；
+     - navigator.mediaSession：WebView2 宿主支持时作为补充，不支持也不影响原生通道。 */
+  function smtcPayload(s, playing, pos) {
+    return {
+      title: (s && s.t) || '',
+      artist: (s && s.a) || '',
+      album: (s && s.al) || '',
+      playing: !!playing,
+      position: Math.max(0, Number(pos) || 0),
+      duration: Math.max(0, Number(s && s.d) || 0)
+    };
+  }
+  function updateNativeSmtc(s) {
+    if (!hasTauri) return;
+    try {
+      const p = invoke('smtc_update', { state: smtcPayload(s, store.playing, store.pos) });
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* 原生 SMTC 不可用时保留 Web 通道 */ }
+  }
   function updateMediaSession() {
-    if (!hasTauri || !('mediaSession' in navigator)) return;
+    if (!hasTauri) return;
     const s = songById(store.now);
     if (!s) return;
+    updateNativeSmtc(s);
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
       if (window.MediaMetadata) {
         navigator.mediaSession.metadata = new window.MediaMetadata({
@@ -609,18 +681,60 @@ const FN = (() => {
       }
     } catch (e) { /* 媒体面板不可用时忽略 */ }
   }
+  /* 原生 SMTC 按钮 / Web 媒体键共用的动作语义。
+     Play 与 Pause 是独立按钮：已经在播放时按 Play 不能反而暂停。 */
+  function handleMediaAction(action) {
+    const s = songById(store.now);
+    switch (action) {
+      case 'play':
+        if (!store.playing) dispatch('playtoggle');
+        break;
+      case 'pause':
+      case 'stop':
+        if (store.playing) dispatch('playtoggle');
+        break;
+      case 'toggle': dispatch('playtoggle'); break;
+      case 'next': dispatch('next'); break;
+      case 'previous': dispatch('prev'); break;
+      case 'forward': {
+        const to = Math.min(s ? (s.d || 0) : 0, (store.pos || 0) + 10);
+        store.pos = to; seekReal(to); rerender(); updateMediaSession();
+        break;
+      }
+      case 'rewind': {
+        const to = Math.max(0, (store.pos || 0) - 10);
+        store.pos = to; seekReal(to); rerender(); updateMediaSession();
+        break;
+      }
+      default: return false;
+    }
+    return true;
+  }
+  /* 监听 Rust 侧 ButtonPressed → fntune:smtc */
+  function bindSmtcActions() {
+    if (!hasTauri) return;
+    const ev = window.__TAURI__ && window.__TAURI__.event;
+    if (!ev || !ev.listen) return;
+    try {
+      const p = ev.listen('fntune:smtc', e => {
+        try { handleMediaAction(e && e.payload); }
+        catch (err) { reportErr('SMTC_ACTION ' + (err && err.message || err)); }
+      });
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) { /* 事件桥不可用时忽略 */ }
+  }
   /* 绑定系统媒体键（播放/暂停/上下曲）到内部状态机 */
   function bindMediaSessionActions() {
-    if (!hasTauri || !('mediaSession' in navigator)) return;
+    if (!hasTauri || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const act = {
-      play: () => dispatch('playtoggle'),
-      pause: () => dispatch('playtoggle'),
-      stop: () => { FN.pauseReal(); store.playing = false; rerender(); },
-      previoustrack: () => dispatch('prev'),
-      nexttrack: () => dispatch('next'),
-      seekbackward: d => { store.pos = Math.max(0, store.pos - (d && d.seekOffset || 10)); FN.seekReal(store.pos); rerender(); },
-      seekforward: d => { store.pos = Math.min(songById(store.now).d, store.pos + (d && d.seekOffset || 10)); FN.seekReal(store.pos); rerender(); },
-      seekto: d => { if (d && d.seekTime != null) { store.pos = d.seekTime; FN.seekReal(d.seekTime); rerender(); } }
+      play: () => handleMediaAction('play'),
+      pause: () => handleMediaAction('pause'),
+      stop: () => handleMediaAction('stop'),
+      previoustrack: () => handleMediaAction('previous'),
+      nexttrack: () => handleMediaAction('next'),
+      seekbackward: d => { store.pos = Math.max(0, store.pos - (d && d.seekOffset || 10)); seekReal(store.pos); rerender(); updateMediaSession(); },
+      seekforward: d => { store.pos = Math.min(songById(store.now).d, store.pos + (d && d.seekOffset || 10)); seekReal(store.pos); rerender(); updateMediaSession(); },
+      seekto: d => { if (d && d.seekTime != null) { store.pos = d.seekTime; seekReal(d.seekTime); rerender(); updateMediaSession(); } }
     };
     for (const k in act) {
       try { navigator.mediaSession.setActionHandler(k, act[k]); } catch (e) { /* 不支持的 action 忽略 */ }
@@ -688,7 +802,6 @@ const FN = (() => {
     store.recent = recent.filter(r => songById(r.id)).slice(0, 60);
     store.resume = [];   // 由 restorePlayback() 从持久化状态填充
     store.playlists = store.playlists.filter(p => p.songs.every(id => songById(id)));
-    store.users = [{ n: store.login.user, r: '当前用户', t: '', on: true }];
   }
   async function hydrate() {
     const [tracks, albums, artists, genres, favs, history, pls] = await Promise.all([
@@ -1122,6 +1235,48 @@ const FN = (() => {
   const favToggleManyOff = ids => favToggleMany(ids, false);
 
   /* ============ 启动 ============ */
+  const RECONNECT_BASE = 2000, RECONNECT_MAX = 30000;
+  function reconnectDelay(attempt) {
+    const n = Math.max(0, Number.isFinite(attempt) ? attempt : 0);
+    return Math.min(RECONNECT_BASE * Math.pow(2, n), RECONNECT_MAX);
+  }
+  let reconnectTimer = 0, reconnectAttempt = 0, reconnectBound = false;
+  function clearReconnect() {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = 0;
+    reconnectAttempt = 0;
+  }
+  function scheduleReconnect() {
+    if (!hasTauri || reconnectTimer) return;
+    const delay = reconnectDelay(reconnectAttempt);
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = 0;
+      autoReconnect();
+    }, delay);
+  }
+  async function autoReconnect() {
+    if (store.libraryStatus !== 'unavailable') return;
+    try {
+      await loadLibrary({ preservePlayback: true });
+      rerender();
+      toast('已重新连接');
+    } catch (e) { /* loadLibrary 已在失败时排下一次 */ }
+  }
+  function bindReconnect() {
+    if (!hasTauri || reconnectBound) return;
+    reconnectBound = true;
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => {
+        if (store.libraryStatus !== 'unavailable') return;
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = 0;
+        reconnectAttempt = 0;
+        autoReconnect();
+      });
+    }
+  }
+
   async function loadLibrary({ preservePlayback = false } = {}) {
     const saved = preservePlayback ? savePlayback() : null;
     store.libraryStatus = 'loading';
@@ -1139,10 +1294,13 @@ const FN = (() => {
       store.online = true;
       store.conn = '已连接';
       store.hint = null;
+      store.libLoadedAt = Date.now();
+      clearReconnect();
       return count;
     } catch (e) {
       store.online = false;
-      if (e.code === 99999 || e.code === 120001) {
+      if (e && (e.code === 99999 || e.code === 120001)) {
+        clearReconnect();
         store.libraryStatus = 'signed-out';
         store.conn = '未登录';
         store.overlay = 'login';
@@ -1150,7 +1308,8 @@ const FN = (() => {
       } else {
         store.libraryStatus = 'unavailable';
         store.conn = '不可用';
-        store.hint = { text: '无法加载音乐库：' + e.message, act: 'reconnect', actText: '重试' };
+        store.hint = { text: '无法加载音乐库：' + ((e && e.message) || e) + '（将自动重试）', act: 'reconnect', actText: '重试' };
+        scheduleReconnect();
       }
       throw e;
     }
@@ -1158,6 +1317,7 @@ const FN = (() => {
 
   async function boot() {
     if (!hasTauri) return false;
+    bindReconnect();
     reportErr('BOOT start selftest=' + (typeof selftestBatch2));
     store.playing = false;
     let sess;
@@ -1245,7 +1405,8 @@ const FN = (() => {
     copyText, fileNameOf, trackInfoRows, fmtTime,
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
   testTranscodePlay, playlistPreviews,
-  updateMediaSession, bindMediaSessionActions,
+  updateMediaSession, bindMediaSessionActions, bindSmtcActions, handleMediaAction, recentAlbums,
+  savePlayback, withRetry, reconnectDelay,
   enableGraph, graphReady, setEq, setLoudness, spectrum, EQ_FREQ, applySettingsToGraph,
   checkUpdate, openReleasePage, appVersion,
   authedDirs, authedDirSubs, libraryRoots, folderView, clearPlayHistory,

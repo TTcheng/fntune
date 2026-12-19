@@ -1,18 +1,20 @@
 # FnTune 功能清单与实现状态
 
-> 快照日期：2026-12-13 · 对应版本：`v0.1.1`
+> 快照日期：2026-12-19 · 对应版本：`v0.2.0`
 > 服务端基线：fnOS `trim.music` v1.1.19 / `mediasrv` 0.8.46
 > 判定依据：实机验证 + 源码核对（`client/net.js` 的 API 调用点、`src-tauri/src/api.rs` 的白名单）
 >
 > **2026-12-07 复核**：新增第九节「假实现与死开关清单」，逐条给出源码证据。原有各节编号保持不变。
 >
 > ⚠️ 本项目为**非官方**第三方客户端，与飞牛（fnOS）无隶属、授权或背书关系。第十节记录的是对**自有设备**的实测结果，接口没有公开文档、可能随时失效；使用与再分发前请自行确认合规性。
+>
+> **产品定位（2026-12-19）：纯播放器。** 只负责连接自己的 NAS、浏览曲库与播放；管理端写操作、云账号/中继、多服务器等**明确不做**，完整清单见[第十二节](#十二非目标明确不做2026-12-19)。
 
 ---
 
 ## 一、已实现并实机验证（28 项）
 
-> 另有 4 项已实现但尚未在真实 NAS 上验证：频谱可视化、均衡器、响度均衡、自动更新检测（见第三 / 四节）。
+> 另有 5 项已实现但尚未在真实设备上验收：频谱可视化、均衡器、响度均衡、自动更新检测、原生 SMTC（见第三 / 四节）。
 
 | 功能 | 验证证据 |
 |---|---|
@@ -42,7 +44,7 @@
 | **系统媒体控制** | `navigator.mediaSession`（metadata / playbackState / 位置 / 播放键动作绑定） |
 | **音乐库管理** | `/app-center/authed-dir/list` + `/sub/list?parent=` 子目录浏览（**仅 admin 可见**，member 显示"仅管理员账号可见"提示） |
 | 播放位置预载（不自动出声） | `load()` + `loadedmetadata` 后 seek，仅取元数据 |
-| 打包（NSIS 安装包） | `FnTune_0.1.1_x64-setup.exe` 2.46 MB（2 579 233 字节）；v0.1.0 为 2.31 MB |
+| 打包（NSIS 安装包） | `FnTune_0.1.1_x64-setup.exe` 2.46 MB（2 579 233 字节）；v0.2.0 待 Windows 构建与实机验收 |
 | 端到端自动化钩子 | 仅 debug 构建（`FT_E2E_*` 驱动真实登录 + 转码 + 第二批自检） |
 
 ## 二、未实现 — 导航页（✅ 2026-12-07 全部完成）
@@ -58,7 +60,7 @@
 
 ---
 
-## 三、未实现 — 播放器（1 项）
+## 三、播放器（已全部实现；歌词翻译明确不做）
 
 > 频谱 / 均衡器 / 响度均衡这三项的**代码证据**见[第九节 9.1 死开关](#91-死开关--设置项有控件无任何读取方)，此处只写「要做什么」。
 
@@ -86,62 +88,61 @@
   + 主增益补偿 1.6×，近似 EBU R128 的压平效果。
 - 关闭时还原为原始参数（阈值 0 / 比率 1 / 增益 1）。
 
-### 6. 歌词翻译行
-- **现状**：翻译开关存在，但服务端翻译是独立 `source:2` 条目，按时间轴对齐后仅在有值时显示
-- **缺**：对齐逻辑已实现，实测库内曲目未验证到翻译条目（测试账号曲库无翻译）
+### 6. 歌词翻译 ❌ 明确不做（2026-12-19）
+- 纯播放器不提供双语歌词：设置里的「显示翻译」、播放页翻译按钮、译文行渲染与 `source:2` 对齐逻辑、`store.set.lrcTr`、`LYRICS_EN` mock 数据均已移除；`/lyric/list` 只取原文（`source:1`）。见第十二节。
 
 ---
 
-## 四、未实现 — 系统集成（5 项）
+## 四、系统集成（剩余 1 项；1 项明确不做）
 
 | # | 功能 | 缺什么 |
 |---|---|---|
-| 7 | **系统媒体控制（原生 SMTC）** | 已用 `navigator.mediaSession` 实现（metadata / 状态 / 位置 / 播放键）。若 WebView2 宿主不透传到 Windows 媒体面板，需原生 SMTC：`windows` crate **0.52** 的 `Windows::Media::Control`（0.61+ 已移除该模块，且与 tauri 2 的 windows 0.61 存在版本并存问题；WinRT 异步桥接需 STA 线程） |
-| 8 | 媒体键（播放 / 上一首） | 依赖 #7 的透传；`navigator.mediaSession.setActionHandler` 已绑定，需确认系统键能触发 |
-| 9 | 托盘驻留 + 最小化到托盘 | 原型写的是"最小化到托盘"，实际是关窗；需 `tauri-plugin-tray-icon` |
-| 10 | 任务栏跳转列表 | 需 Windows `JumpList` |
+| 7 | **系统媒体控制（原生 SMTC）** | ✅ **已实现（2026-12-13）**：发布端 `Windows.Media.SystemMediaTransportControls` 经 `ISystemMediaTransportControlsInterop::GetForWindow(HWND)` 创建；元数据 / 播放状态 / 时间轴与按钮事件（`fntune:smtc`）已接通。**缺**：真实 Windows 设备上的最终验收（本机只在 Windows 目标做了类型检查） |
+| 8 | 媒体键（播放 / 上一首） | ✅ **已实现（依赖 #7）**：Play / Pause / Stop / Next / Previous / 快进 / 快退由原生 `ButtonPressed` 转成 `fntune:smtc`；未在真实键盘上验证 |
+| 9 | 托盘驻留 + 最小化到托盘 | ✅ **已实现（2026-12-19）**：Tauri 内置托盘（显示主窗口 / 播放暂停 / 上一首 / 下一首 / 退出）；关闭窗口隐藏到托盘并继续播放；托盘初始化失败时回退为正常退出；未实机验收 |
+| 10 | 任务栏跳转列表 | ❌ **明确不做（2026-12-19）**：收益低，不做 Windows `JumpList`（见第十二节） |
 | 11 | 自动更新 | ✅ **已实现（检测 + 打开下载页）** | 查 GitHub Releases（`src-tauri/src/update.rs`），版本比较与链接白名单在 `update_core.rs`；**不做静默安装**（未签名的包自动替换风险太大），由用户自己下载安装 |
 | 12 | 代码签名 | 未签名，SmartScreen 会拦截安装包 |
 ---
 
-## 五、未实现 — 连接与账号（4 项）
+## 五、连接与账号（剩余 2 项；2 项明确不做）
 
 | # | 功能 | 现状 | 缺什么 |
 |---|---|---|---|
 | 13 | mDNS 自动发现 | 无 | 官方用 `_trim_music._tcp`，发现后地址落 `host:5666`；需 Rust mDNS 扫描 |
-| 14 | fnID / 公网中继 | 无 | 需 fnOS 云账号体系 |
+| 14 | fnID / 公网中继 | ❌ **明确不做（2026-12-19）**：需 fnOS 云账号体系，与本地直连定位冲突 | — |
 | 15 | 访问码（access code） | 无 | 官方有 `access-code-required` 阶段；正则 `/^[a-z\d]{6,32}$/iu` |
-| 16 | 多服务器切换 | 无 | 当前单服务器，`session.json` 只存一个 base |
+| 16 | 多服务器切换 | ❌ **明确不做（2026-12-19）**：单 NAS 场景，`session.json` 只存一个 base | — |
 
 ---
 
-## 六、未实现 — 管理与写操作（6 项）
+## 六、管理与写操作（剩余 1 项；5 项明确不做）
 
 | # | 功能 | 现状 | 服务端端点 |
 |---|---|---|---|
-| 25 | 刮削 / 校正元数据任务 | 未接入 | 刮削 / 校正的专用触发端点（尚未找到） |
-| 26 | 用户管理 | mock（`/user/list` 已验可用，未接 UI） | `/user/list|create|edit|delete` |
-| 27 | 共享库管理 | 无 | `/shared-library/*` |
+| 25 | 刮削 / 校正元数据任务 | ❌ **明确不做（2026-12-19）**：管理端写操作，留给 fnOS 官方 Web | — |
+| 26 | 用户管理 | ❌ **明确不做（2026-12-19）**：单账号播放器；2026-12-19 已移除页面、侧栏入口、添加/切换用户逻辑与 mock 数据 | — |
+| 27 | 共享库管理 | ❌ **明确不做（2026-12-19）**：管理端写操作 | — |
 | 28 | 下载到本地 | 未接入 | `/download/track/*` |
-| 29 | 歌词下载任务 | 未接入 | 歌词下载触发端点（尚未找到） |
-| 30 | 服务器设置（转码 / 缓存 / 队列） | mock | `/settings/server`（已验可用） |
+| 29 | 歌词下载任务 | ❌ **明确不做（2026-12-19）**：服务端任务职责 | — |
+| 30 | 服务器写配置（转码 / 缓存 / 队列） | ✅ **2026-12-19 改为只读「服务器信息」**：只显示连接方式 / 地址 / 状态 + 重新连接；写配置 ❌ 明确不做 | — |
 
 > **写操作裁剪说明**：v1 只接了**歌单**这一类写操作（增删改 + 加曲目，均带失败回滚）。
 > 其余写操作未接，避免在缺少幂等与回滚设计时造成数据丢失。
 
 ---
 
-## 七、未实现 — 体验与工程（7 项）
+## 七、体验与工程（7 项：已实现 3 项，待做 1 项，明确不做 3 项）
 
 | # | 功能 | 现状 | 缺什么 |
 |---|---|---|---|
-| 31 | 证书固定（严格模式） | 已实现**严格模式**（用户把 fnOS 证书放到 `%APPDATA%\FnTune\server.pem` 即启用严格校验）+ 指纹展示；**自动 TOFU 未实现** | Rust 生态里 reqwest/native-tls 都不暴露对端证书（`peer_certificates` 未公开），自动记录指纹需要 TLS 层自行取证书，只有 OpenSSL 后端的 `openssl` crate 支持而它要求额外运行时 |
-| 32 | 失败重试 / 断线重连 | 无 | 需退避重试 + 连接状态机 |
-| 33 | 虚拟列表 | 表格已窗口化（±24 行 + 增量挪行）；**网格未做**（`vgrid` 只追加不回收） | 十万级曲库的网格会卡；需窗口化或回收 |
-| 34 | 深链 / 协议注册 | 无自定义协议（随 NAS OAuth 一并移除），未做深链解析 | `fnmusic://track/<guid>` 之类的打开链接 |
-| 35 | 多语言 | 仅简体中文 | 设计稿 §8 明确其余为占位 |
-| 36 | 单实例 | 可开多个实例 | 需单实例锁 + 二次启动提到前台 |
-| 37 | 日志查看 / 崩溃上报 | 仅 `probe.log`（无轮转）+ `audit.log`（写操作审计） | 需 `tauri-plugin-log` + 用户可见的反馈入口 |
+| 31 | 证书固定（严格模式） | 已实现严格模式（手动导入 `server.pem`）+ 指纹展示；**自动 TOFU ❌ 明确不做（2026-12-19）** | Rust 生态里 reqwest/native-tls 都不暴露对端证书；手动严格模式已覆盖安全需求 |
+| 32 | 失败重试 / 断线重连 | ✅ **已实现（2026-12-19）**：GET 网络失败按 300ms / 900ms 重试（POST 不自动重试）；音乐库不可用时按 2s→4s→…→30s 自动重连，`online` 事件立即触发；保留手动「重试」按钮 | — |
+| 33 | 虚拟列表 | ✅ **表格与网格均已窗口化（2026-12-13）** | 表格 ±24 行增量挪行；网格实测行高 + 上下占位、深滚动增量换窗、窗口缩放重算（`client/gridvirt.test.mjs`） |
+| 34 | 深链 / 协议注册 | ❌ **明确不做（2026-12-19）**：随 NAS OAuth 移除后无入口，不做协议解析 | — |
+| 35 | 多语言 | 仅简体中文；界面语言入口保留并标注「即将支持」（不可交互） | 待做（非当前目标） |
+| 36 | 单实例 | ✅ **已实现（2026-12-19）**：`tauri-plugin-single-instance`；二次启动唤起并聚焦已有窗口 | — |
+| 37 | 日志 | 文件日志按日期轮转已做（2026-12-19）：跨天首次写入把旧 `probe.log` 归档为 `probe-YYYY-MM-DD.log`；**日志面板 / 崩溃上报 ❌ 明确不做（2026-12-19）**，反馈走 GitHub issue | — |
 
 ---
 
@@ -153,7 +154,7 @@
 
 ### 第四批 — 假实现清理（进行中）
 
-2026-12-07 的源码复核发现一批「UI 上看得见、背后没接线」的问题，已修 6 项，剩 6 项。按「用户可见度 × 修复成本」排序：
+2026-12-07 的源码复核发现一批「UI 上看得见、背后没接线」的问题，已修 6 项，剩 5 项。按「用户可见度 × 修复成本」排序：
 
 | # | 项 | 状态 |
 |---|---|---|
@@ -163,12 +164,12 @@
 | 4 | 假成功写操作（批量收藏 / 存为歌单 / 清空记录） | ✅ 已修 —— 三处只报成功从不落库 |
 | 5 | 收藏参数名 bug（`trackGuid` → `trackGUID`） | ✅ 已修 —— 服务端静默失败，收藏实际从未生效 |
 | 6 | 文件夹页假目录 | ✅ 已修 —— 改接 `GET /folder-view/list` |
-| 7 | 用户管理页 mock | ⬜ 接 `/user/list\|create\|edit\|delete` |
-| 8 | 死开关清理（[9.1](#91-死开关--设置项有控件无任何读取方) 16 项） | ⬜ 逐项「接线或隐藏」 |
-| 9 | 队列落盘截断 200（`client/net.js:235`） | ⬜ 改全量落盘 |
-| 10 | 网格虚拟化（`client/app.js:157`） | ⬜ |
-| 11 | 原生 SMTC（`smtc.rs` 未编译） | ⬜ 需解决 `windows` crate 版本并存 |
-| 12 | 托盘 / 最小化到托盘 | ⬜ 需 `tauri-plugin-tray-icon` |
+| 7 | 用户管理页 mock | ✅ 已做（2026-12-19）—— 按非目标整体移除（见第十二节） |
+| 8 | 死开关清理（剩余 2 项；界面语言按需求保留） | ✅ 已做（2026-12-19）—— 液态玻璃 / 高级动画接线；界面语言标注「即将支持」并禁用 |
+| 9 | 队列落盘截断 200（`client/net.js`） | ✅ 已做（2026-12-19）—— 改全量落盘 |
+| 10 | 网格虚拟化（`client/app.js`） | ✅ 已做（2026-12-13） |
+| 11 | 原生 SMTC（`smtc.rs`） | ✅ 已做（2026-12-13）—— 发布端 API + 事件回传 |
+| 12 | 托盘 / 最小化到托盘 | ✅ 已做（2026-12-19）—— 内置 tray + 关闭隐藏到托盘 |
 
 各项的代码证据见[第九节](#九假实现与死开关清单2026-12-07-源码复核)。
 
@@ -213,18 +214,17 @@
 | 响度均衡 | `client/app.js:609` | ✅ **2026-12-12 已修**：原 `store.set.loudness` 无读取方。现接 `DynamicsCompressorNode` + 主增益补偿 |
 | 频谱配色 | `client/app.js:600` | ✅ **2026-12-12 已修**：原无读取方；现写进 `--spec-c1/--spec-c2` |
 | 音频频谱（样式） | `client/app.js:694` | ✅ **2026-12-12 已修**：原无读取方；现映射到 `.spectrum.sp-*` class |
-| 转码格式 | `client/app.js:606` | `store.set.trans` 无读取方；转码请求写死 `{codec:'flac', bitrate:256}`（`client/net.js` 的 `startTranscode`） |
-| 播放音质 | `client/app.js:93` | `store.set.quality` 仅用于顶栏文字展示，不影响请求 |
-| 自动缓存 / 网络切换 | `client/app.js:607` | `autoCache`/`cache` 无读取方 |
-| 液态玻璃 / 高级动画 | `client/app.js:597` | CSS 无 `data-glass`/`data-anim` 规则 |
-| 频谱配色 | `client/app.js:600` | `store.set.specColor` 无读取方 |
-| 界面语言 | `client/app.js:601` | `store.set.lang` 无读取方，无 i18n 框架 |
-| 主题「跟随系统」 | `client/app.js:1257` | 只弹 toast；CSS 无 `data-theme=auto`，未接 `prefers-color-scheme` |
-| 服务器「转码上限」 | `client/app.js:699` | `store.set.bitrate` 无读取方（同上，转码写死 256） |
-| 服务器「缓存目录 / 清理」 | `client/app.js:700` | 纯 `toast` 假反馈 |
+| 转码格式 | `client/app.js` | ✅ **2026-12-13 已移除**：配置项与 `store.set.trans` 一并删除；转码请求仍按固定的 `{codec:'flac', bitrate:256}` 工作，不再对用户暴露 |
+| 播放音质 | `client/app.js` | ✅ **2026-12-13 已移除**：配置项、`store.set.quality` 与顶栏音质胶囊一并删除（此前只用于文字展示） |
+| 自动缓存 | `client/app.js` | ✅ **2026-12-14 已移除**：没有缓存实现，配置项与 `store.set.autoCache` 一并删除 |
+| 液态玻璃 / 高级动画 | `client/app.js` | ✅ **2026-12-19 已实现**：渲染时写 `data-glass` / `data-anim`，CSS 关闭背景模糊与过渡/动画；开关真正生效并随设置持久化 |
+| 界面语言 | `client/app.js` | **用户明确要求保留**：2026-12-19 起展示为「即将支持」且不可交互，移除无读取方的 `store.set.lang`（不做半吊子翻译） |
+| 主题「跟随系统」 | `client/app.js` | ✅ **2026-12-14 已实现**：接 `matchMedia('(prefers-color-scheme: light)')`，系统配色变化时实时切换；手动暗色 / 亮色不被覆盖 |
+| 服务器「转码上限」 | `client/app.js` | ✅ **2026-12-13 已移除**：配置项与 `store.set.bitrate` 删除（转码参数仍固定 256） |
+| 服务器「缓存目录 / 清理」 | `client/app.js` | ✅ **2026-12-14 已移除**：整块假缓存卡片删除 |
 | 检查更新 | `client/app.js:633` | ✅ **2026-12-12 已修**：原是纯 `toast`（弹一句「已是最新版本 1.1.19」就完事）。现在真的查 GitHub Releases（Rust 侧 `update_check`），有新版本就显示「下载」按钮 |
 | 「复制文件名」 | `client/app.js:816` | ✅ **2026-12-09 已修**：原是纯 `toast`（弹一句「已复制 xxx.flac」就完事，后缀还写死 `.flac`）。现在走 `FN.copyText()`（`document.execCommand('copy')` 同步执行、失败再退 `navigator.clipboard`），文件名取服务端 `audioSpec.path` 的真实文件名，取不到才用「标题 + 容器后缀」推导 |
-| 用户「权限」按钮 | `client/app.js:679` | 纯 `toast` |
+| 用户「权限」按钮 | `client/app.js` | ✅ **2026-12-14 已移除** |
 
 ### 9.2 假数据页 — 页面能渲染，但不是真实数据
 
@@ -232,13 +232,13 @@
 |---|---|---|
 | 歌单页 | `client/net.js`（`hydrate`） | ✅ **2026-12-07 已修**：`hydrate()` 只灌全局 `PLAYLISTS`，从未同步 `store.playlists`，而视图读的是 `store.playlists` → 生产环境歌单页恒为空。修复：hydrate 末尾补 `store.playlists = PLAYLISTS.map(...)` + 回归用例 |
 | 文件夹页 | `client/app.js` `VIEWS.folders` | ✅ **2026-12-07 已修**：原用 `store.folders`（`FOLDERS` 的浅拷贝，含 10 个 mock 目录名），且 `refill(FOLDERS, [])` 清的是全局数组、清不到副本 → 生产环境一直显示假目录。改为接服务端 `GET /folder-view/list?parentPath=…`，根路径取自 `GET /shared-library/list`（member 可读；`/app-center/authed-dir/list` 是 admin only） |
-| 用户管理页 | `client/data.js:218`、`client/net.js`（`rebuildDerived`） | 数据源是 `USERS` mock；`hydrate()` 后被重置为当前用户单条；`adduser`/`switchuser` 只改内存 |
+| 用户管理页 | `client/app.js` | ✅ **2026-12-19 已移除**：作为非目标整体删除页面、侧栏入口、`adduser`/`switchuser` 与 `USERS` mock 数据 |
 | 收藏页「专辑」tab | `client/app.js:463` `VIEWS.favorites` | ✅ **2026-12-07 已修**：原用 `store.favs` 匹配**专辑** guid，但 `store.favs` 存的是**曲目** guid → 恒为空。改为按收藏曲目的 `alId` 聚合出专辑（与官方客户端同一语义） |
 | 专辑详情「收藏」按钮 | `client/app.js:351` `VIEWS.album` | ✅ **2026-12-07 已修**：原把专辑 guid 当曲目 guid 传给 `/favorite-track/create` → 服务端拒绝。服务端只有**曲目级**收藏（官方客户端的专辑页也没有「收藏专辑」按钮），改为逐首收藏/取消这张专辑下的全部曲目 |
 | 移除文件夹 | `client/app.js:1408` `ACT.rmfolder` | ✅ **2026-12-07 已修**：原 `onok` 指回自身 → 确认框套确认框；且该按钮无任何 UI 入口（死代码）。现在只退出当前目录，不动服务端 |
 | 关注歌手 | `client/app.js:1204` `ACT.follow` | `store.follow` 仅内存，不落盘、切页即丢 |
 | 首页「最近添加 14 张专辑」 | `client/app.js:297` | 硬编码文案与数字 |
-| 搜索历史 | `client/app.js:1056` | 仅内存，重启即丢（未进 `settings.json`） |
+| 搜索历史 | `client/app.js` | ✅ **2026-12-19 已修**：随设置一起写入 `settings.json`（`history` 字段，最多 12 条），启动时恢复；清空历史也会落盘 |
 
 ### 9.2.1 假成功写操作 — 只报成功，从不落库（✅ 2026-12-07 已修）
 
@@ -261,11 +261,11 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 
 
-### 9.3 系统集成 — 整块缺失
+### 9.3 系统集成 — 剩余缺口
 
 | 功能 | 证据 |
 |---|---|
-| 原生 SMTC | `src-tauri/src/smtc.rs`（147 行）存在，但 `main.rs` **无 `mod smtc;`**，`Cargo.toml` 的 `windows` 依赖被注释 → **整个文件从未编译** |
+| 原生 SMTC | ✅ **2026-12-13 已实现**：`smtc.rs` 改用发布端 API（`SystemMediaTransportControls` + Interop `GetForWindow`），`main.rs` 已注册模块与命令；Windows 目标类型检查通过，待实机验收 |
 | 托盘 / 最小化到托盘 | `tauri-plugin-tray-icon` 未引入；`client/app.js:1533` 只弹「最小化到托盘」toast |
 | 任务栏 JumpList / 代码签名 | 无依赖、无配置 |
 | mDNS 发现 / 多服务器切换 / 访问码 / 单实例锁 / 深链解析 / 日志面板 / 多语言 | 无实现（自定义协议已随 NAS OAuth 移除，未做深链解析） |
@@ -274,11 +274,11 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 | 问题 | 证据 |
 |---|---|
-| 网格未虚拟化 | `client/app.js:157` `vgrid` 只按批追加、不回收；表格式已做（`OVERSCAN`），网格未做 |
-| 队列落盘截断 200 首 | `client/net.js:235`；「播放全部」可入队数千首 → 恢复时静默丢尾 |
-| 媒体代理整包读入内存 | `src-tauri/src/media.rs:247` `resp.bytes()` 先全量读，再截窗 → 大文件内存峰值仍线性 |
-| `probe.log` 无轮转 | `src-tauri/src/api.rs:525` 无限追加 |
-| 断线重连 / 退避重试 | 无（`client/net.js:918` 有 `ponytail` 注释自认） |
+| 网格未虚拟化 | ✅ **2026-12-13 已修**：`vgrid` 改为实测行高 + 上下占位，深滚动增量换窗，缩放重算；表格式 `OVERSCAN` 不变 |
+| 队列落盘截断 200 首 | ✅ **2026-12-19 已修**：去掉 `slice(0, 200)`，完整队列落盘（`client/p0.test.mjs`） |
+| 媒体代理整包读入内存 | ✅ **2026-12-19 已修**：`media_core::read_limited` 按 4 MiB 窗口读取；上游忽略 Range 回 200 时最多读一个窗口就停，总长未知时 `Content-Range` 用 `*` |
+| `probe.log` 无轮转 | ✅ **2026-12-19 已修**：按日期轮转 —— 跨天首次写入把旧文件归档为 `probe-YYYY-MM-DD.log`，活跃文件保持 `probe.log`（`log_rotate.rs`） |
+| 断线重连 / 退避重试 | ✅ **2026-12-19 已修**：GET 退避重试 + 断开后指数退避自动重连，`online` 事件立即触发 |
 
 ### 9.5 歌曲「更多」菜单的假实现（✅ 2026-12-09 已修）
 
@@ -336,14 +336,14 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 | 测试 | 位置 | 数量 |
 |---|---|---|
-| Rust 单元测试 | `src-tauri/src/{api,media,tls,secret,store,update_core}.rs` | 30（SHA-256 向量、地址归一化、地址拒绝、路径白名单、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移、**版本比较 ×4、发布页链接白名单**等） |
-| 前端纯函数测试 | `client/{net,config,lifecycle,playbar,audio}.test.mjs` | 57（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2、**WebAudio 图：建图成功 / 均衡器增益 / 响度参数 / 频谱分箱 / 无分析器返回 null / 建图失败不静音** 等） |
-| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,ctxkinds,playbar,searchclear,foldertree,login,spectrum,audiosettings,update}.test.mjs` | 28（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；**五种右键菜单都能弹出（用户 / 专辑 / 歌手 / 歌单 / 歌曲）×2**；音量悬停数值与播放条溢出；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**；**登录页只剩地址 + 用户名 + 密码**；**频谱条真的画出 + 样式与配色生效 + 无分析器时是基线**；**拖动 EQ 滑块 / 切预设 / 开关都会推给图**；**检查更新真的调后端 + 有更新才显示下载按钮 + 24 小时节流**） |
+| Rust 单元测试 | `src-tauri/src/{api,media,tls,secret,store,update_core,smtc_core,log_rotate,media_core}.rs` | 44（SHA-256 向量、地址归一化、地址拒绝、路径白名单、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移、**版本比较 ×4、发布页链接白名单**、**SMTC 时间轴换算 / 按钮映射 / 元数据去重 ×7**、**日志轮转 ×3 / 媒体窗口读取 ×4** 等） |
+| 前端纯函数测试 | `client/{net,config,lifecycle,playbar,audio,smtc,p0}.test.mjs` | 69（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2、**WebAudio 图：建图成功 / 均衡器增益 / 响度参数 / 频谱分箱 / 无分析器返回 null / 建图失败不静音**、**原生 SMTC 上报 / 无 Web 媒体会话时仍上报 / 按键动作 ×3**、**队列全量落盘 / GET 重试退避 / POST 不重试 / 重连退避 ×5** 等） |
+| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,ctxkinds,playbar,searchclear,foldertree,login,spectrum,audiosettings,update,gridvirt,transcodesettings,home,theme,removals,p1,scope}.test.mjs` | 42（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；**五种右键菜单都能弹出（用户 / 专辑 / 歌手 / 歌单 / 歌曲）×2**；音量悬停数值与播放条溢出；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**；**登录页只剩地址 + 用户名 + 密码**；**频谱条真的画出 + 样式与配色生效 + 无分析器时是基线**；**拖动 EQ 滑块 / 切预设 / 开关都会推给图**；**检查更新真的调后端 + 有更新才显示下载按钮 + 24 小时节流**；**网格窗口化：完整滚动高度 / 深滚动换窗 / 触底 / 缩放重算 + 歌单 / 搜索 / 收藏入口 ×3**；**转码配置项已从设置与服务器页移除**；**首页最近添加真实计数 + 无日期回退 ×2**；**跟随系统主题随 prefers-color-scheme 切换**；**五个假 UI 已移除**；**液态玻璃/高级动画生效 + 首页真实加载时间 + 搜索历史持久化 + 界面语言标注 ×4**；**纯播放器边界：歌词翻译/用户管理已移除 + 服务器信息只读 ×2**） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
 
-> 前端测试运行：`node --test client/*.test.mjs`（当前 85 项全通过；浏览器用例缺 Chromium 时自动跳过）。
-> Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境；CI 的 Windows job 每次都会跑，30 项）。
+> 前端测试运行：`node --test client/*.test.mjs`（当前 111 项全通过；浏览器用例缺 Chromium 时自动跳过）。
+> Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境；CI 的 Windows job 每次都会跑，44 项）。
 
 ### 开发注意
 
@@ -352,3 +352,26 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 
 `src-tauri/build.rs` 已 emit `cargo:rerun-if-changed=<client 目录>`，但 cargo 只比对 build script 的**输出哈希**，
 因此**逐文件 emit 会导致源码改动被误判为 Fresh**（只 emit 目录本身才对）。
+
+---
+
+## 十二、非目标（明确不做，2026-12-19）
+
+> 定位：**纯播放器**。只做连接自己的 NAS、浏览曲库与播放；下面这些明确不做，不再占用路线图，也不再保留可点击的假入口。
+
+| 不做 | 原因 / 归属 | 代码与界面处理 |
+|---|---|---|
+| 歌词翻译 | 纯播放器不需要双语歌词 | 移除设置「显示翻译」、播放页翻译按钮、译文行渲染、`source:2` 对齐、`lrcTr` 与 `LYRICS_EN`；`/lyric/list` 只取原文 |
+| 用户管理 | 单账号播放器；服务端 `/user/*` 是管理员能力 | 删除用户管理页、侧栏入口、`adduser`/`switchuser`、`USERS` mock 数据 |
+| 刮削 / 校正元数据 | 管理端写操作，端点未公开 | 未接入，保持不做 |
+| 共享库管理 | 管理端写操作 | 未接入，保持不做（文件夹浏览只读取 `/shared-library/list` 根路径） |
+| 服务器写配置 | 配置应由 fnOS 官方 Web 负责 | 服务器页更名「服务器信息」，只读展示连接方式 / 地址 / 状态 + 重新连接 |
+| 歌词下载任务 | 服务端刮削 / 任务职责 | 未接入，保持不做 |
+| fnID / 公网中继 | 需要 fnOS 云账号体系，与本地直连定位冲突 | 未接入，保持不做 |
+| 多服务器切换 | 单 NAS 场景；`session.json` 只存一个 base | 未接入，保持不做 |
+| 任务栏 JumpList | Windows 小功能，收益低 | 未接入，保持不做 |
+| 深链 / 协议注册 | 随 NAS OAuth 移除后没有入口 | 未接入，保持不做 |
+| 自动 TOFU | 手动严格模式（导入 `server.pem`）已覆盖安全需求，自动记录指纹实现成本高 | 保留严格模式与指纹展示，不做自动 TOFU |
+| 日志面板 / 崩溃上报 | 保留文件日志即可，反馈走 GitHub issue | `probe.log` 按日期轮转；不提供用户可见日志面板 / 崩溃上报入口 |
+
+**保持待做的 5 项**：mDNS 自动发现、访问码、下载到本地、多语言、代码签名。

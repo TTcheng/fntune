@@ -74,7 +74,7 @@ test('专辑 / 歌手 / 歌单菜单：都能打开且项正确', { skip }, asyn
     await page.evaluate(() => go('artists'));
     await page.click('#content .cell[data-act="open-artist"]', { button: 'right' });
     await page.waitForSelector('#win > .ctx');
-    assert.deepEqual(await menuItems(page), ['播放全部', '关注']);
+    assert.deepEqual(await menuItems(page), ['播放全部']);
 
     // 歌单：右键歌单格子
     await page.evaluate(() => go('playlists'));

@@ -3,17 +3,23 @@
 mod api;
 mod media;
 mod secret;
+mod smtc;
 mod store;
+mod tray;
 mod tls;
 mod update;
 mod update_core;
 
 use api::AppState;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tauri::WindowEvent;
 
 /// 关窗握手的最长等待：前端没在限时内确认落盘与转码清理就放行，并记一条日志。
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// 托盘是否初始化成功；失败时关闭窗口退回「正常退出」，避免窗口藏起来却找不回来。
+static TRAY_READY: AtomicBool = AtomicBool::new(false);
 
 /// 把字符串安全地嵌入 JS 字面量
 #[cfg(debug_assertions)]
@@ -113,15 +119,28 @@ fn e2e_auto_login(handle: tauri::AppHandle) {
 
 /// 把未完成项追加到诊断日志（关窗握手超时用）
 fn append_log(msg: &str) {
-    use std::io::Write;
     let line = format!(
-        "[{}] {msg}
-",
+        "[{}] {msg}\n",
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()
     );
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(api::log_path()) {
-        let _ = f.write_all(line.as_bytes());
-    }
+    api::append_log_line(&line);
+}
+
+/// 真正退出：先让前端落盘并清理转码任务，超时则强制退出。
+/// 窗口关闭按钮只隐藏到托盘，不直接走这里。
+pub(crate) fn request_exit(app: &tauri::AppHandle) {
+    use tauri::Emitter;
+    let _ = app.emit("fntune:close", ());
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(CLOSE_TIMEOUT);
+        // 前端确认后会调 app_exit 并退出；仍存在说明握手没完成
+        if handle.get_webview_window("main").is_some() {
+            eprintln!("[close] handshake timed out, exiting anyway");
+            append_log("CLOSE_TIMEOUT 关闭握手超时，未确认落盘与转码清理即退出");
+            handle.exit(0);
+        }
+    });
 }
 
 fn main() {
@@ -137,28 +156,25 @@ fn main() {
     // 一次性迁移旧的单文件 store.json；失败时保留原文件
     api::init_store();
 
-    let builder = media::register(tauri::Builder::default());
-    let builder = builder
-        // 关窗握手：拦下关闭请求，让前端先落盘播放状态并清理转码任务，再由 app_exit 退出。
-        // 前端没在 CLOSE_TIMEOUT 内确认就放行，并把未完成记进日志。
+    // 单实例锁必须最先注册：第二次启动只唤起已有窗口，不再开新进程。
+    let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(
+        |app, _argv, _cwd| {
+            tray::show_main(app);
+        },
+    ));
+    let builder = media::register(builder)
+        // 关闭窗口 = 隐藏到托盘（继续播放）；真正退出走托盘菜单「退出 FnTune」。
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                use tauri::Emitter;
-                let _ = window.emit("fntune:close", ());
-                let handle = window.app_handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(CLOSE_TIMEOUT);
-                    // 前端确认后会调 app_exit 并销毁窗口；仍可见说明握手没完成
-                    if handle.get_webview_window("main").is_some() {
-                        eprintln!("[close] handshake timed out, exiting anyway");
-                        append_log("CLOSE_TIMEOUT 关闭握手超时，未确认落盘与转码清理即退出");
-                        handle.exit(0);
-                    }
-                });
+                if TRAY_READY.load(Ordering::Relaxed) {
+                    let _ = window.hide();
+                } else {
+                    request_exit(window.app_handle());
+                }
             }
         });
     builder
@@ -166,6 +182,16 @@ fn main() {
         // 链式调用两次只有最后一个生效。下面的布局自检与 E2E 钩子必须放在同一处。
         .setup(|app| {
             let handle = app.handle().clone();
+            // 托盘图标 + 右键菜单（关闭窗口后仍可继续播放）
+            match tray::setup(app) {
+                Ok(()) => TRAY_READY.store(true, Ordering::Relaxed),
+                Err(e) => {
+                    eprintln!("[tray] 初始化失败: {e}");
+                    append_log(&format!("TRAY_INIT_FAILED {e}"));
+                }
+            }
+            // 原生系统媒体控制：窗口已创建，主线程具备 STA / WinRT 环境
+            smtc::init(&handle);
             // 布局自检：真实封面必须贴合容器，不能被原图尺寸撑开
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(6));
@@ -196,6 +222,8 @@ fn main() {
             api::app_exit,
             tls::tls_info,
             tls::tls_fingerprint,
+            smtc::smtc_update,
+            smtc::smtc_available,
             update::app_version,
             update::update_check,
             update::open_release_page

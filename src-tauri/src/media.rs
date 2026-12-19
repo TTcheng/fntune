@@ -1,5 +1,9 @@
 use crate::api::{AppState, Session};
+use std::io::Read;
 use std::sync::{Condvar, Mutex, OnceLock};
+
+#[path = "media_core.rs"]
+mod media_core;
 use tauri::Manager;
 
 /// 音频分片窗口：上游按 Range 分窗返回，避免整段文件进内存。
@@ -249,15 +253,34 @@ fn proxy(
             let ct = header("content-type");
             let cr = header("content-range");
             let cl = header("content-length").and_then(|v| v.parse::<u64>().ok());
-            match resp.bytes() {
-                Ok(body) => {
-                    let mut body = body.to_vec();
-                    // 上游忽略 Range 直接回 200 整包：截到一个窗口并合成 206，
-                    // 否则大文件仍会整段进内存。长度未知时不截（保留旧行为）。
-                    let (status, cr, cl) = if windowed && status == 200 && cl.map(|n| n > WINDOW).unwrap_or(false) {
-                        let total = cl.unwrap();
-                        body.truncate(WINDOW as usize);
-                        (206, Some(format!("bytes 0-{}/{}", WINDOW - 1, total)), Some(WINDOW))
+            let mut resp = resp;
+            let read = if windowed {
+                // 上游忽略 Range 回 200 整包时，最多只读一个窗口，避免整段大文件进内存
+                media_core::read_limited(&mut resp, WINDOW)
+            } else {
+                let mut body = Vec::new();
+                match resp.read_to_end(&mut body) {
+                    Ok(_) => Ok((body, false)),
+                    Err(e) => Err(e),
+                }
+            };
+            match read {
+                Ok((body, truncated)) => {
+                    // 上游忽略 Range 直接回 200 整包：截到一个窗口并合成 206；
+                    // 总长未知时用 `*`（RFC 允许），长度仍为实际窗口大小。
+                    let (status, cr, cl) = if windowed
+                        && status == 200
+                        && (truncated || cl.map(|n| n > WINDOW).unwrap_or(false))
+                    {
+                        let cr = match cl {
+                            Some(total) => format!("bytes 0-{}/{}", WINDOW - 1, total),
+                            None => format!("bytes 0-{}/*", WINDOW - 1),
+                        };
+                        (206, Some(cr), Some(body.len() as u64))
+                    } else if windowed && truncated {
+                        (status, Some(format!("bytes 0-{}/*", body.len().saturating_sub(1))), Some(body.len() as u64))
+                    } else if windowed {
+                        (status, cr, Some(body.len() as u64))
                     } else {
                         (status, cr, cl)
                     };

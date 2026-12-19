@@ -1,6 +1,6 @@
 [package]
 name = "fntune"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
@@ -11,8 +11,10 @@ repository = "https://github.com/TTcheng/fntune"
 tauri-build = { version = "2", features = ["codegen"] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+tauri-plugin-single-instance = "2"
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "blocking", "native-tls"] }
 url = "2"
@@ -22,10 +24,10 @@ http = "1"
 native-tls = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# 注：SMTC（Windows 系统媒体控制）需要 windows 0.52 的 Windows::Media::Control，
-# 与 tauri 2 依赖的 windows 0.61 存在版本冲突且 API 形状差异大，暂不引入。
-# 当前用 WebView2 的 navigator.mediaSession 实现（见 client/net.js）。
-# 需要启用时改为：windows = { version = "=0.52.0", features = ["Foundation", "Foundation_Collections", "Media", "Media_Control", "Media_Core", "Win32", "Win32_Foundation"] }
+# 原生 SMTC 发布端：Windows.Media.SystemMediaTransportControls +
+# ISystemMediaTransportControlsInterop（桌面应用用 HWND 取控制器）。
+# 版本与 tauri 2 已依赖的 windows 保持一致，避免双版本并存。
+windows = { version = "0.62", features = ["Foundation", "Media", "Win32_Foundation", "Win32_System_WinRT"] }
 
 [profile.release]
 lto = true

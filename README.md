@@ -12,6 +12,8 @@
 连接你自己的 fnOS 音乐服务 —— 没有云端、没有订阅，曲库、封面、歌词都留在你自己的机器上。
 Tauri 2 写的，不是 Electron：安装包约 2.5 MB，打开就用。
 
+**定位：纯播放器。** 只负责连接自己的 NAS、浏览曲库与播放；管理端写操作、云账号/中继、多服务器等明确不做（完整清单见下方「明确不做」与 [FEATURES.md](FEATURES.md) 第十二节）。
+
 > ⚠️ **本项目是非官方的第三方客户端**，与飞牛（fnOS）无隶属、授权或背书关系。
 > 「飞牛」「fnOS」「飞牛音乐」「trim.music」等名称与标识归其各自权利人所有。
 > 本项目不含任何厂商代码、账号或密钥；它只用一个**用户自己的账号**访问**用户自己的 NAS**。
@@ -38,7 +40,7 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 | | |
 |---|---|
 | **界面是设计出来的** | 26 屏定稿设计稿落地，三栏布局 + 深浅两套主题 + 5 套强调色，全部由设计令牌驱动。 |
-| **轻，且流畅** | Tauri 2 + 零构建静态前端，不是 Electron：安装包约 2.5 MB；列表窗口化渲染，高频反馈走局部重绘。 |
+| **轻，且流畅** | Tauri 2 + 零构建静态前端，不是 Electron：安装包约 2.5 MB；表格与网格都窗口化渲染，高频反馈走局部重绘。 |
 | **直连自己的 NAS** | 没有云端、没有订阅、没有账号市场。装上、填上 NAS 地址就能用；曲库与元数据一个字节都不外发。 |
 | **浏览器放不下的也能播** | DSD / DTS / APE 由服务端转成 fMP4 HLS，WebView2 里照样出声 —— 很多客户端到这一步就放弃了。 |
 | **整轨 CUE 自动拆曲** | 一个 `.cue` 整轨文件自动识别并拆成多首，专辑页直接列出每个分轨与时长。 |
@@ -78,7 +80,7 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 ## 功能一览
 
-完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 32 项 / 未实现 23 项，含假实现审计）。
+完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 38 项 / 待做 5 项 / 明确不做 12 项，含假实现审计）。
 
 **连接与账号**　地址校验与归一化 · 独立音乐账号登录 · 会话持久化与自动恢复 · 令牌 DPAPI 加密
 
@@ -88,11 +90,13 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 **写操作**　收藏（单曲 / 整专辑 / 批量）· 歌单增删改与曲目增删 · 播放历史清理
 
-**体验**　命令面板（`Ctrl+K`）· 快捷键 · 深色 / 浅色 + 5 套强调色 · 系统媒体控制（`navigator.mediaSession`）· **自动更新检测**（GitHub Releases）
+**体验**　命令面板（`Ctrl+K`）· 快捷键 · 深色 / 浅色 / 跟随系统 + 5 套强调色 · **液态玻璃 / 高级动画开关** · 系统媒体控制（原生 SMTC + `navigator.mediaSession` 兜底）· 托盘驻留（关闭到托盘）· 单实例 · 断线自动重连 · **自动更新检测**（GitHub Releases）
 
 **工具**　音乐库管理（管理员可见）· NSIS 安装包 · 端到端自动化钩子（仅 debug 构建）
 
-**还没做的**（见 FEATURES.md）：托盘与最小化到托盘 · 原生 SMTC · 用户管理页 · 歌词翻译行 · 队列落盘全量化 · 网格虚拟化
+**还没做的**（见 FEATURES.md）：mDNS 自动发现 · 访问码 · 下载到本地 · 多语言 · 代码签名
+
+**明确不做（非目标）**：歌词翻译 · 用户管理 · 刮削 / 校正元数据 · 共享库管理 · 服务器写配置 · 歌词下载任务 · fnID / 公网中继 · 多服务器切换 · 任务栏 JumpList · 深链 · 自动 TOFU · 日志面板
 
 ---
 
@@ -109,7 +113,7 @@ cd fntune
 打包安装包：
 
 ```powershell
-.\build.ps1          # release + NSIS → dist\FnTune_0.1.1_x64-setup.exe
+.\build.ps1          # release + NSIS → dist\FnTune_0.2.0_x64-setup.exe
 ```
 
 ---
@@ -124,7 +128,7 @@ FnTune/
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
 │  ├─ vendor/             # hls.js 1.7.4（Apache-2.0，含许可声明）
-│  └─ *.test.mjs          # 自检（node --test，85 用例；部分需 Chromium）
+│  └─ *.test.mjs          # 自检（node --test，111 用例；部分需 Chromium）
 ├─ src-tauri/
 │  ├─ Cargo.toml  tauri.conf.json  build.rs
 │  ├─ capabilities/default.json
@@ -135,7 +139,11 @@ FnTune/
 │     ├─ store.rs         # session/device/playback/settings 四份原子写
 │     ├─ secret.rs        # DPAPI 令牌加密
 │     ├─ tls.rs           # 严格模式 + 指纹
-│     ├─ smtc.rs          # 原生 SMTC（⚠ 未编译，见 FEATURES.md 9.3）
+│     ├─ smtc.rs          # 原生 SMTC 发布端（媒体面板 / 媒体键）
+│     ├─ smtc_core.rs     # SMTC 纯逻辑（时间轴 / 按钮映射 / 元数据去重）
+│     ├─ tray.rs          # 托盘图标与菜单（关闭窗口隐藏到托盘）
+│     ├─ log_rotate.rs    # probe.log 按日期轮转（probe-YYYY-MM-DD.log）
+│     ├─ media_core.rs    # 媒体窗口读取纯逻辑
 │     └─ media.rs         # fnmedia:// 协议代理（注入 token，透传 Range）
 ├─ ui/                    # 设计稿（只读）：DESIGN.md / prototype / tools / icon
 ├─ docs/                  # 截图与演示
@@ -187,7 +195,7 @@ NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端（85 用例）
+node --test client/*.test.mjs       # 前端（111 用例）
 cd src-tauri && cargo test          # Rust（30 用例）
 ```
 
@@ -249,13 +257,9 @@ WebView2 里的 `<audio>`/`<img>` 无法携带 Cookie，而 fnOS 的封面与音
 
 | 限制 | 原因 | 计划 |
 |---|---|---|
-| 用户管理页是 mock | `/user/list` 未接 UI | 见 FEATURES.md 9.2 |
 | 均衡器 / 频谱 / 响度均衡 | 已接 WebAudio（2026-12-12） | — |
-| 系统媒体键在 Windows 媒体面板可能不显示 | WebView2 不把 `navigator.mediaSession` 映射到 SMTC | Rust 侧 `windows` crate（`smtc.rs` 已有，未编译） |
-| 托盘 / 最小化到托盘未接 | 未引入 `tauri-plugin-tray-icon` | 见 FEATURES.md 9.3 |
-| 队列落盘截断 200 首 | `net.js` 硬编码 | 全量落盘 |
-| 网格未虚拟化 | `vgrid` 只追加不回收 | 十万级曲库会卡 |
-| 自签证书默认不校验 | fnOS 使用自签证书（`CN=fnOS`） | 已实现严格模式（导入 `server.pem`）；自动 TOFU 未做 |
+| 托盘 / 单实例 / SMTC 尚未实机验收 | 已在 Windows 目标通过类型检查，未在真实 Windows 上跑 | 需要一次真实设备验收（媒体键 / 锁屏 / 操作中心 / 关闭到托盘 / 二次启动） |
+| 自签证书默认不校验 | fnOS 使用自签证书（`CN=fnOS`） | 已实现严格模式（导入 `server.pem`）；自动 TOFU 明确不做 |
 | 未签名 exe | SmartScreen 会提示 | 代码签名（尚未进行） |
 
 ---
@@ -280,7 +284,7 @@ release 构建不含此逻辑（整个 setup 块被 `cfg(debug_assertions)` 剔�
 
 ### 诊断通道
 
-`invoke('probe_report', {msg})` 会把消息追加到 `%APPDATA%\FnTune\probe.log` 并输出到 stderr。前端未捕获异常、渲染失败、播放状态恢复已自动接入该通道。
+`invoke('probe_report', {msg})` 会把消息追加到 `%APPDATA%\FnTune\probe.log` 并输出到 stderr；跨天后首次写入会把旧文件归档为 `probe-YYYY-MM-DD.log`（活跃文件仍叫 `probe.log`）。前端未捕获异常、渲染失败、播放状态恢复已自动接入该通道。
 
 ### 截图与演示
 

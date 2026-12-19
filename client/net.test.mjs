@@ -23,7 +23,7 @@ const fn = new Function('window', 'document', 'PALS', 'hash', src + '\n;return F
   PALS_STUB,
   () => 0
 );
-const { parseAddress, connectionType, classifyResolvedIps, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum, mediaUrl, coverUrl } = fn;
+const { parseAddress, connectionType, classifyResolvedIps, serverSort, stripCoverPrefix, envelopeError, mapTrack, mapAlbum, mediaUrl, coverUrl, recentAlbums } = fn;
 
 /* 歌曲信息 / 文件名 / 剪贴板这几组要真实 DOM 与 mmss，另起一个沙箱 */
 const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -127,6 +127,45 @@ test('mapAlbum: 年份与计数', () => {
   assert.equal(m.y, '2024');
   assert.equal(m.n, 8);
   assert.equal(m.id, 'a1');
+});
+
+test('mapAlbum: 保留服务端入库时间字段', () => {
+  assert.equal(mapAlbum({ guid: 'a2', name: 'Y', newTrackAddedAt: 1700000000 }).addedAt, 1700000000);
+  assert.equal(mapAlbum({ guid: 'a3', name: 'Z', createdAt: '2026-12-01T00:00:00Z' }).addedAt, '2026-12-01T00:00:00Z');
+  assert.equal(mapAlbum({ guid: 'a4', name: 'W' }).addedAt, null);
+});
+
+test('recentAlbums: 按入库时间排序并统计本周', () => {
+  const now = Date.UTC(2026, 11, 14);
+  const day = 86400000;
+  const list = [
+    { id: 'old', addedAt: (now - 30 * day) / 1000 },  // 秒
+    { id: 'new', addedAt: now - 1 * day },            // 毫秒
+    { id: 'mid', addedAt: now - 3 * day }
+  ];
+  const r = recentAlbums(list, { now, days: 7, limit: 2 });
+  assert.equal(r.total, 3);
+  assert.equal(r.weekCount, 2);
+  assert.deepEqual(r.list.map(a => a.id), ['new', 'mid'], '按入库时间从新到旧');
+});
+
+test('recentAlbums: 没有入库时间时回退原顺序，不编造本周数', () => {
+  const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const r = recentAlbums(list, { now: Date.UTC(2026, 11, 14), limit: 2 });
+  assert.equal(r.weekCount, null);
+  assert.deepEqual(r.list.map(a => a.id), ['a', 'b']);
+});
+
+test('recentAlbums: 只有历史日期时本周为 0，但仍给最新 N 张', () => {
+  const now = Date.UTC(2026, 11, 14);
+  const day = 86400000;
+  const list = [
+    { id: 'older', addedAt: now - 60 * day },
+    { id: 'latest', addedAt: now - 40 * day }
+  ];
+  const r = recentAlbums(list, { now, days: 7, limit: 6 });
+  assert.equal(r.weekCount, 0);
+  assert.deepEqual(r.list.map(a => a.id), ['latest', 'older']);
 });
 
 test('mediaUrl / coverUrl', () => {
