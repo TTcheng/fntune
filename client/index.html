@@ -10,6 +10,8 @@
   --r-xs:5px; --r-s:8px; --r-m:10px; --r-l:14px; --r-xl:20px;
   --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:24px; --sp-7:28px;
 }
+html[lang="en-US"]{--font:"Segoe UI Variable Text","Segoe UI","Noto Sans",sans-serif}
+html[lang="zh-TW"]{--font:"Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC","Noto Sans CJK TC",sans-serif}
 [data-accent=red]{--accent:#ff4d5e;--accent-2:#ff8a95}
 [data-accent=pink]{--accent:#ff6fb5;--accent-2:#ffa3d0}
 [data-accent=purple]{--accent:#9b6bff;--accent-2:#c3a6ff}
@@ -460,6 +462,10 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
   <footer class="playbar" id="playbar"></footer>
 </div>
 <script src="vendor/hls.light.min.js"></script>
+<script src="i18n.js"></script>
+<script src="locales/zh-CN.js"></script>
+<script src="locales/zh-TW.js"></script>
+<script src="locales/en-US.js"></script>
 <script src="data.js"></script>
 <script src="net.js"></script>
 <script src="app.js"></script>

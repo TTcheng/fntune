@@ -27,6 +27,7 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 | 版本 | 安装包 |
 |---|---|
+| [v0.3.0](https://github.com/TTcheng/fntune/releases/tag/v0.3.0) | [FnTune_0.3.0_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.3.0/FnTune_0.3.0_x64-setup.exe) |
 | [v0.2.2](https://github.com/TTcheng/fntune/releases/tag/v0.2.2) | [FnTune_0.2.2_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.2.2/FnTune_0.2.2_x64-setup.exe) |
 | [v0.2.1](https://github.com/TTcheng/fntune/releases/tag/v0.2.1) | [FnTune_0.2.1_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.2.1/FnTune_0.2.1_x64-setup.exe) |
 | [v0.2.0](https://github.com/TTcheng/fntune/releases/tag/v0.2.0) | [FnTune_0.2.0_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.2.0/FnTune_0.2.0_x64-setup.exe) |
@@ -83,7 +84,7 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 ## 功能一览
 
-完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 38 项 / 待做 5 项 / 明确不做 12 项，含假实现审计）。
+完整状态与逐条证据见 [FEATURES.md](FEATURES.md)（已实现 39 项 / 待做 4 项 / 明确不做 12 项，含假实现审计）。
 
 **连接与账号**　地址校验与归一化 · 独立音乐账号登录 · 会话持久化与自动恢复 · 令牌 DPAPI 加密
 
@@ -93,11 +94,11 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 **写操作**　收藏（单曲 / 整专辑 / 批量）· 歌单增删改与曲目增删 · 播放历史清理
 
-**体验**　命令面板（`Ctrl+K`）· 快捷键 · 深色 / 浅色 / 跟随系统 + 5 套强调色 · **液态玻璃 / 高级动画开关** · 系统媒体控制（原生 SMTC + `navigator.mediaSession` 兜底）· 托盘驻留（关闭到托盘）· 单实例 · 断线自动重连 · **自动更新检测**（GitHub Releases）
+**体验**　命令面板（`Ctrl+K`）· 快捷键 · 深色 / 浅色 / 跟随系统 + 5 套强调色 · **液态玻璃 / 高级动画开关** · **简体中文 / 繁體中文 / English 界面语言（即时切换 + 托盘同步）** · 系统媒体控制（原生 SMTC + `navigator.mediaSession` 兜底）· 托盘驻留（关闭到托盘）· 单实例 · 断线自动重连 · **自动更新检测**（GitHub Releases）
 
 **工具**　音乐库管理（管理员可见）· NSIS 安装包 · 端到端自动化钩子（仅 debug 构建）
 
-**还没做的**（见 FEATURES.md）：mDNS 自动发现 · 访问码 · 下载到本地 · 多语言 · 代码签名
+**还没做的**（见 FEATURES.md）：mDNS 自动发现 · 访问码 · 下载到本地 · 代码签名
 
 **明确不做（非目标）**：歌词翻译 · 用户管理 · 刮削 / 校正元数据 · 共享库管理 · 服务器写配置 · 歌词下载任务 · fnID / 公网中继 · 多服务器切换 · 任务栏 JumpList · 深链 · 自动 TOFU · 日志面板
 
@@ -116,7 +117,7 @@ cd fntune
 打包安装包：
 
 ```powershell
-.\build.ps1          # release + NSIS → dist\FnTune_0.2.2_x64-setup.exe
+.\build.ps1          # release + NSIS → dist\FnTune_0.3.0_x64-setup.exe
 ```
 
 ---
@@ -129,9 +130,10 @@ FnTune/
 │  ├─ index.html          # 设计令牌 + 全部 CSS，从 ui/prototype 迁移
 │  ├─ app.js              # store + VIEWS[route]() + render()，从 ui/prototype 迁移
 │  ├─ data.js             # IC 图标 66 枚 + PALS + mock 兜底数据
+│  ├─ i18n.js / locales/  # 三语界面核心与简体 / 繁體 / English 文案目录
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
 │  ├─ vendor/             # hls.js 1.7.4（Apache-2.0，含许可声明）
-│  └─ *.test.mjs          # 自检（node --test，113 用例；部分需 Chromium）
+│  └─ *.test.mjs          # 自检（node --test，117 用例；部分需 Chromium）
 ├─ src-tauri/
 │  ├─ Cargo.toml  tauri.conf.json  build.rs
 │  ├─ capabilities/default.json
@@ -139,6 +141,7 @@ FnTune/
 │  └─ src/
 │     ├─ main.rs          # 装配、E2E 钩子（仅 debug）
 │     ├─ api.rs           # probe/login/restore_session/logout/api + probe_report
+│     ├─ i18n.rs          # 用户可见错误的结构化错误码
 │     ├─ store.rs         # session/device/playback/settings 四份原子写
 │     ├─ secret.rs        # DPAPI 令牌加密
 │     ├─ tls.rs           # 严格模式 + 指纹
@@ -198,7 +201,7 @@ NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端（113 用例）
+node --test client/*.test.mjs       # 前端（117 用例）
 cd src-tauri && cargo test          # Rust（30 用例）
 ```
 

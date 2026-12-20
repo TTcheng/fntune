@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod i18n;
 mod media;
 mod secret;
 mod smtc;
@@ -60,7 +61,7 @@ fn e2e_auto_login(handle: tauri::AppHandle) {
         }
         // 数据灌入完成后自动切到音乐库并播放第一首，验证 fnmedia 媒体链路
         std::thread::sleep(std::time::Duration::from_secs(8));
-        let nav = "try{var n=[].slice.call(document.querySelectorAll('#sidebar .nav')).find(function(e){return e.textContent.indexOf('音乐库')>=0;});if(n){n.click();}}catch(e){FN.reportErr('E2E naverr '+e);}";
+        let nav = "try{var n=document.querySelector('#sidebar .nav[data-arg=\"library\"]');if(n){n.click();}}catch(e){FN.reportErr('E2E naverr '+e);}";
         if let Some(w) = handle.get_webview_window("main") {
             let _ = w.eval(nav);
         }
@@ -93,13 +94,13 @@ fn e2e_auto_login(handle: tauri::AppHandle) {
         }
         // 导航到音乐库管理并回报渲染内容
         std::thread::sleep(std::time::Duration::from_secs(4));
-        let nav = "try{var n=[].slice.call(document.querySelectorAll('#sidebar .nav')).find(function(e){return e.textContent.indexOf('音乐库管理')>=0;});if(n){n.click();setTimeout(function(){var c=document.querySelector('#content');FN.reportErr('E2E musicset '+JSON.stringify({len:c?c.textContent.length:0, txt:c?c.textContent.slice(0,180):''}));},1500);}else{FN.reportErr('E2E musicset no-nav');}}catch(e){FN.reportErr('E2E musicset err '+e);}";
+        let nav = "try{var n=document.querySelector('#sidebar .nav[data-arg=\"musicset\"]');if(n){n.click();setTimeout(function(){var c=document.querySelector('#content');FN.reportErr('E2E musicset '+JSON.stringify({len:c?c.textContent.length:0, txt:c?c.textContent.slice(0,180):''}));},1500);}else{FN.reportErr('E2E musicset no-nav');}}catch(e){FN.reportErr('E2E musicset err '+e);}";
         if let Some(w) = handle.get_webview_window("main") {
             let _ = w.eval(nav);
         }
         // 布局自检：真实封面的渲染尺寸必须贴合容器，不能撑开（先回首页）
         std::thread::sleep(std::time::Duration::from_secs(3));
-        let layout = "try{var h=[].slice.call(document.querySelectorAll('#sidebar .nav')).find(function(e){return e.textContent.indexOf('首页')>=0;});if(h){h.click();}setTimeout(function(){var els=[].slice.call(document.querySelectorAll('#content .cover img, #content .cell .cover img'));var bad=els.filter(function(i){var r=i.getBoundingClientRect();return r.width>400||r.height>400;});var first=els[0]?els[0].getBoundingClientRect():null;var cont=document.querySelector('#content');FN.reportErr('E2E layout covers='+els.length+' oversized='+bad.length+' first='+(first?Math.round(first.width)+'x'+Math.round(first.height):'none')+' contentH='+Math.round(cont.getBoundingClientRect().height)+' scrollH='+cont.scrollHeight);},1200);}catch(e){FN.reportErr('E2E layout err '+e);}";
+        let layout = "try{var h=document.querySelector('#sidebar .nav[data-arg=\"home\"]');if(h){h.click();}setTimeout(function(){var els=[].slice.call(document.querySelectorAll('#content .cover img, #content .cell .cover img'));var bad=els.filter(function(i){var r=i.getBoundingClientRect();return r.width>400||r.height>400;});var first=els[0]?els[0].getBoundingClientRect():null;var cont=document.querySelector('#content');FN.reportErr('E2E layout covers='+els.length+' oversized='+bad.length+' first='+(first?Math.round(first.width)+'x'+Math.round(first.height):'none')+' contentH='+Math.round(cont.getBoundingClientRect().height)+' scrollH='+cont.scrollHeight);},1200);}catch(e){FN.reportErr('E2E layout err '+e);}";
         if let Some(w) = handle.get_webview_window("main") {
             let _ = w.eval(layout);
         }
@@ -147,8 +148,12 @@ fn main() {
     // 前端资源在编译期被 generate_context! 嵌入，但 rustc 不追踪 crate 目录外的文件，
     // 所以改动 client/ 后 cargo 不会重新编译 → 跑的还是旧资源。
     // 用 include_str! 把前端文件变成 crate 的真实依赖：任一文件变化都会触发重编译。
-    const _FRONTEND_DEP: [&str; 3] = [
+    const _FRONTEND_DEP: [&str; 7] = [
         include_str!("../../client/index.html"),
+        include_str!("../../client/i18n.js"),
+        include_str!("../../client/locales/zh-CN.js"),
+        include_str!("../../client/locales/zh-TW.js"),
+        include_str!("../../client/locales/en-US.js"),
         include_str!("../../client/app.js"),
         include_str!("../../client/net.js"),
     ];
@@ -219,6 +224,7 @@ fn main() {
             api::state_set,
             api::settings_get,
             api::settings_set,
+            tray::tray_set_locale,
             api::app_exit,
             tls::tls_info,
             tls::tls_fingerprint,

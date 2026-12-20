@@ -1,3 +1,4 @@
+use crate::i18n;
 use crate::store::{self, PlaybackState, SessionFile};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -97,42 +98,55 @@ impl AppState {
 pub fn parse_base(addr: &str) -> Result<String, String> {
     let s = addr.trim();
     if s.is_empty() || s.len() > 253 {
-        return Err("地址为空或过长".into());
+        return Err(i18n::err("error.address.required"));
     }
     let rest = s
         .strip_prefix("https://")
         .or_else(|| s.strip_prefix("http://"))
         .unwrap_or(s);
     if rest.contains(['/', '\\', '?', '#', '%', '@', ' ']) {
-        return Err("地址只能包含主机与端口".into());
+        return Err(i18n::err("error.address.hostPortOnly"));
     }
     let (host, port_str) = if let Some(rest) = rest.strip_prefix('[') {
-        let (host, suffix) = rest.split_once(']').ok_or("IPv6 地址缺少右括号")?;
-        host.parse::<std::net::Ipv6Addr>().map_err(|_| "IPv6 地址不合法")?;
-        let port = if suffix.is_empty() { None } else { Some(suffix.strip_prefix(':').ok_or("端口格式不合法")?) };
+        let (host, suffix) = rest
+            .split_once(']')
+            .ok_or_else(|| i18n::err("error.address.ipv6Invalid"))?;
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| i18n::err("error.address.ipv6Invalid"))?;
+        let port = if suffix.is_empty() {
+            None
+        } else {
+            Some(
+                suffix
+                    .strip_prefix(':')
+                    .ok_or_else(|| i18n::err("error.address.portRange"))?,
+            )
+        };
         (host, port)
     } else {
         match rest.rsplit_once(':') {
             Some((h, p)) if !h.contains(':') => (h, Some(p)),
-            Some(_) => return Err("IPv6 请用 [xx::xx] 格式".into()),
+            Some(_) => return Err(i18n::err("error.address.ipv6Format")),
             None => (rest, None),
         }
     };
     if host.is_empty() || host.len() > 253 || host.contains("..") {
-        return Err("主机名不合法".into());
+        return Err(i18n::err("error.address.hostInvalid"));
     }
     for ch in host.chars() {
         if !(ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || ch == ':') {
-            return Err("主机名含非法字符".into());
+            return Err(i18n::err("error.address.hostInvalid"));
         }
     }
     let port: u16 = match port_str {
         None => 5667,
-        Some(p) => p.parse().map_err(|_| "端口需在 1-65535".to_string())?,
+        Some(p) => p
+            .parse()
+            .map_err(|_| i18n::err("error.address.portRange"))?,
     };
     // fnOS: 5666 http → 302 → https 5667；统一 https:5667
     let api_port = if port == 5666 { 5667 } else { port };
-    if port == 0 { return Err("端口需在 1-65535".into()); }
+    if port == 0 { return Err(i18n::err("error.address.portRange")); }
     let host = if host.contains(':') { format!("[{host}]") } else { host.to_string() };
     Ok(format!("https://{host}:{api_port}"))
 }
@@ -153,7 +167,7 @@ pub fn build_client_for(
         match crate::tls::pinned_cert() {
             Some(der) => {
                 let cert = reqwest::Certificate::from_pem(&der)
-                    .map_err(|e| format!("已导入的服务器证书无效: {e}"))?;
+                    .map_err(|e| i18n::detail("error.tls.certInvalid", e))?;
                 b = b.add_root_certificate(cert).danger_accept_invalid_certs(false);
             }
             None => {
@@ -163,7 +177,8 @@ pub fn build_client_for(
     } else {
         b = b.danger_accept_invalid_certs(true);
     }
-    b.build().map_err(|e| format!("HTTP 客户端初始化失败: {e}"))
+    b.build()
+        .map_err(|e| i18n::detail("error.http.clientInit", e))
 }
 
 fn get_json(
@@ -177,28 +192,30 @@ fn get_json(
     }
     let resp = req.send().map_err(|e| classify_reqwest(&e))?;
     let status = resp.status();
-    let text = resp.text().map_err(|e| format!("读取响应失败: {e}"))?;
+    let text = resp
+        .text()
+        .map_err(|e| i18n::detail("error.response.read", e))?;
     serde_json::from_str(&text).map_err(|_| {
         if status.as_u16() == 404 {
-            "该服务器未安装飞牛音乐服务".to_string()
+            i18n::err("error.server.notMusicService")
         } else {
-            format!("响应不是 JSON (HTTP {status})")
+            i18n::params("error.server.invalidJson", json!({ "status": status.as_u16() }))
         }
     })
 }
 
 fn classify_reqwest(e: &reqwest::Error) -> String {
     if e.is_timeout() {
-        "连接超时，请检查服务器地址与网络".into()
+        i18n::err("error.network.timeout")
     } else if e.is_connect() {
         let msg = e.to_string().to_ascii_lowercase();
         if msg.contains("certificate") || msg.contains("cert") || msg.contains("ssl") {
-            "证书校验失败（服务器使用自签名证书）".into()
+            i18n::err("error.network.tlsSelfSigned")
         } else {
-            "无法连接到服务器，请检查地址与端口".into()
+            i18n::err("error.network.unreachable")
         }
     } else {
-        format!("网络错误: {e}")
+        i18n::detail("error.network.generic", e)
     }
 }
 
@@ -209,12 +226,15 @@ fn expect_code(v: &Value) -> Result<&Value, String> {
             let code = n.as_i64().unwrap_or(-1);
             let msg = v.get("msg").and_then(|m| m.as_str()).unwrap_or("");
             Err(match code {
-                99999 => "会话已过期，请重新登录".into(),
-                120001 => "登录状态无效，请重新登录".into(),
-                _ => format!("服务端错误 {code}: {msg}"),
+                99999 => i18n::err("error.auth.expired"),
+                120001 => i18n::err("error.auth.invalid"),
+                _ => i18n::params(
+                    "error.server.response",
+                    json!({ "code": code, "message": msg }),
+                ),
             })
         }
-        _ => Err("响应缺少 code 字段".into()),
+        _ => Err(i18n::err("error.server.missingCode")),
     }
 }
 
@@ -246,7 +266,7 @@ pub async fn probe(addr: String) -> Result<ServerInfo, String> {
         })
     })
     .await
-    .map_err(|_| "探测任务异常退出".to_string())?
+    .map_err(|_| i18n::err("error.request.taskFailed"))?
 }
 
 /* ============ 命令：login ============ */
@@ -267,7 +287,7 @@ pub async fn login(
 ) -> Result<LoginOk, String> {
     eprintln!("[login] addr={addr}");
     if username.trim().is_empty() || password.is_empty() {
-        return Err("用户名或密码为空".into());
+        return Err(i18n::err("error.auth.emptyCredentials"));
     }
     let base = parse_base(&addr)?;
     let strict = crate::tls::has_pinned_cert();
@@ -288,12 +308,14 @@ pub async fn login(
                 .json(&body)
                 .send()
                 .map_err(|e| classify_reqwest(&e))?;
-            let v: Value = resp.json().map_err(|_| "响应不是 JSON".to_string())?;
+            let v: Value = resp
+                .json()
+                .map_err(|_| i18n::err("error.response.notJson"))?;
             let data = expect_code(&v)?;
             let token = data["userToken"]
                 .as_str()
                 .filter(|t| !t.is_empty())
-                .ok_or("登录响应缺少 userToken")?
+                .ok_or_else(|| i18n::err("error.auth.missingToken"))?
                 .to_string();
             let user = data["user"].clone();
 
@@ -312,12 +334,12 @@ pub async fn login(
                 user_name: user["name"].as_str().unwrap_or("").to_string(),
                 server_name: server_name.clone(),
             })
-            .map_err(|e| format!("会话落盘失败: {e}"))?;
+            .map_err(|e| i18n::detail("error.auth.sessionSave", e))?;
 
             Ok((client, token, user, server_name, server_version))
         })
         .await
-        .map_err(|_| "登录任务异常退出".to_string())??;
+        .map_err(|_| i18n::err("error.auth.loginTask"))??;
 
     state.replace_session(Some(Session { client, base: base.clone(), token }));
     Ok(LoginOk { user, base, server_name, server_version })
@@ -370,7 +392,7 @@ pub async fn restore_session(state: State<'_, AppState>) -> Result<SessionOk, St
         Ok::<_, String>((client, outcome))
     })
     .await
-    .map_err(|_| "会话恢复任务异常退出".to_string())??;
+    .map_err(|_| i18n::err("error.request.taskFailed"))??;
 
     let base = p.base;
     match outcome {
@@ -402,21 +424,30 @@ pub async fn restore_session(state: State<'_, AppState>) -> Result<SessionOk, St
 /// Resolve only the configured session endpoint using the local system resolver.
 #[tauri::command]
 pub async fn resolve_server_ips(state: State<'_, AppState>) -> Result<Vec<String>, String> {
-    let base = state.session().ok_or("未连接服务器")?.base;
+    let base = state
+        .session()
+        .ok_or_else(|| i18n::err("error.auth.noServer"))?
+        .base;
     tauri::async_runtime::spawn_blocking(move || {
         use std::net::ToSocketAddrs;
 
-        let url = url::Url::parse(&base).map_err(|_| "服务器地址无效")?;
-        let host = url.host_str().ok_or("服务器地址无效")?.trim_matches(['[', ']']);
-        let port = url.port_or_known_default().ok_or("服务器端口无效")?;
+        let url = url::Url::parse(&base)
+            .map_err(|_| i18n::err("error.server.badAddress"))?;
+        let host = url
+            .host_str()
+            .ok_or_else(|| i18n::err("error.server.badAddress"))?
+            .trim_matches(['[', ']']);
+        let port = url
+            .port_or_known_default()
+            .ok_or_else(|| i18n::err("error.server.badPort"))?;
         let mut ips: Vec<_> = (host, port).to_socket_addrs()
-            .map_err(|_| "服务器地址解析失败")?
+            .map_err(|_| i18n::err("error.server.resolve"))?
             .map(|addr| addr.ip().to_string())
             .collect();
         ips.sort_unstable();
         ips.dedup();
         Ok(ips)
-    }).await.map_err(|_| "服务器地址解析失败".to_string())?
+    }).await.map_err(|_| i18n::err("error.server.resolve"))?
 }
 
 /* ============ 命令：logout ============ */
@@ -431,7 +462,7 @@ pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
             let _ = client.post(&url).header("Cookie", format!("music-token={token}")).send();
         })
         .await
-        .map_err(|_| "登出任务异常退出".to_string())?;
+        .map_err(|_| i18n::err("error.logout.taskFailed"))?;
     }
     Ok(())
 }
@@ -439,11 +470,11 @@ pub async fn logout(state: State<'_, AppState>) -> Result<(), String> {
 /* ============ 命令：api（通用转发，端点级白名单） ============ */
 fn validate_path(path: &str) -> Result<(), String> {
     if path.contains("..") || path.contains('\\') || path.contains(' ') || path.contains("//") {
-        return Err("非法路径".into());
+        return Err(i18n::err("error.path.illegal"));
     }
     // 查询串与片段一律走 query 参数，禁止拼进 path
     if path.contains('?') || path.contains('#') {
-        return Err("路径不得包含查询参数或片段".into());
+        return Err(i18n::err("error.path.query"));
     }
     Ok(())
 }
@@ -454,7 +485,10 @@ fn authorize(method: &str, path: &str) -> Result<bool, String> {
     let m = method.to_ascii_uppercase();
     match ENDPOINTS.iter().find(|(em, ep, _)| *em == m && *ep == path) {
         Some((_, _, is_write)) => Ok(*is_write),
-        None => Err(format!("未登记的端点: {m} {path}")),
+        None => Err(i18n::params(
+            "error.endpoint.unknown",
+            json!({ "method": m, "path": path }),
+        )),
     }
 }
 
@@ -467,7 +501,9 @@ pub async fn api(
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     let is_write = authorize(&method, &path)?;
-    let Session { client, base, token } = state.session().ok_or("未连接服务器")?;
+    let Session { client, base, token } = state
+        .session()
+        .ok_or_else(|| i18n::err("error.auth.noServer"))?;
     let mut url = format!("{base}{API_PREFIX}{path}");
     if let Some(Value::Object(map)) = query {
         let pairs: Vec<String> = map
@@ -502,18 +538,20 @@ pub async fn api(
         let mut req = match m.as_str() {
             "GET" => client.get(&url),
             "POST" => client.post(&url),
-            _ => return Err(format!("不支持的方法 {m}")),
+            _ => return Err(i18n::params("error.method.unsupported", json!({ "method": m }))),
         };
         req = req.header("Cookie", format!("music-token={token}"));
         if m == "POST" {
             req = req.json(&body.unwrap_or(Value::Null));
         }
         let resp = req.send().map_err(|e| classify_reqwest(&e))?;
-        let text = resp.text().map_err(|e| format!("读取响应失败: {e}"))?;
-        serde_json::from_str(&text).map_err(|_| "响应不是 JSON".to_string())
+        let text = resp
+            .text()
+            .map_err(|e| i18n::detail("error.response.read", e))?;
+        serde_json::from_str(&text).map_err(|_| i18n::err("error.response.notJson"))
     })
     .await
-    .map_err(|_| "请求任务异常退出".to_string())?
+    .map_err(|_| i18n::err("error.request.taskFailed"))?
 }
 
 fn audit(line: String) {
@@ -532,7 +570,7 @@ pub async fn probe_report(msg: String) -> Result<(), String> {
         eprintln!("[probe] {msg}");
     })
     .await
-    .map_err(|_| "日志写入任务异常退出".to_string())
+    .map_err(|_| i18n::err("error.request.taskFailed"))
 }
 
 /* ============ 命令：state_get / state_set（本地播放状态） ============ */
@@ -540,7 +578,7 @@ pub async fn probe_report(msg: String) -> Result<(), String> {
 pub async fn state_get() -> Result<Option<PlaybackState>, String> {
     tauri::async_runtime::spawn_blocking(|| Ok(store::store().read_playback()))
         .await
-        .map_err(|_| "读取播放状态失败".to_string())?
+        .map_err(|_| i18n::err("error.playback.read"))?
 }
 
 #[tauri::command]
@@ -548,10 +586,10 @@ pub async fn state_set(pb: PlaybackState) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         store::store()
             .write_playback(&pb)
-            .map_err(|e| format!("播放状态落盘失败: {e}"))
+            .map_err(|e| i18n::detail("error.playback.write", e))
     })
     .await
-    .map_err(|_| "写入播放状态失败".to_string())?
+    .map_err(|_| i18n::err("error.playback.writeFailed"))?
 }
 
 /* ============ 命令：settings_get / settings_set（本地界面设置） ============ */
@@ -559,16 +597,18 @@ pub async fn state_set(pb: PlaybackState) -> Result<(), String> {
 pub async fn settings_get() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| Ok(store::store().read_settings()))
         .await
-        .map_err(|_| "读取设置失败".to_string())?
+        .map_err(|_| i18n::err("error.settings.read"))?
 }
 
 #[tauri::command]
 pub async fn settings_set(v: Value) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        store::store().write_settings(&v).map_err(|e| format!("设置落盘失败: {e}"))
+        store::store()
+            .write_settings(&v)
+            .map_err(|e| i18n::detail("error.settings.write", e))
     })
     .await
-    .map_err(|_| "写入设置失败".to_string())?
+    .map_err(|_| i18n::err("error.settings.writeFailed"))?
 }
 
 /* ============ 命令：app_exit（关窗握手完成） ============ */

@@ -20,7 +20,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 
 test('登录页只有地址 + 用户名 + 密码，NAS 账号入口已移除', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });

@@ -38,7 +38,7 @@ const treeNodes = page => page.evaluate(() => [...document.querySelectorAll('#co
 test('文件夹页：左树在钻取过程中保持完整层级', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });

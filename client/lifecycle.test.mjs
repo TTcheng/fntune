@@ -135,13 +135,13 @@ test('an unavailable library preserves the restored session and can retry', asyn
   assert.equal(store.login.user, 'demo');
   store.login.addr = 'another.example';
   assert.equal(store.serverName, 'Demo NAS');
-  assert.equal(store.serverConnectionType, '域名连接');
+  assert.equal(store.serverConnectionType, 'domain');
   await fn.savePlayback();
   assert.equal(playbackWrites, 0);
   offline = false;
   assert.equal(await fn.loadLibrary(), 0);
   assert.equal(store.libraryStatus, 'ready');
-  assert.equal(store.serverConnectionType, '局域网');
+  assert.equal(store.serverConnectionType, 'lan');
   assert.equal(store.hint, null);
   assert.equal(restores, 1);
   assert.equal(playbackReads, 1);

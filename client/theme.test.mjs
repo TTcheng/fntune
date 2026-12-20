@@ -21,7 +21,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 test('跟随系统：随 prefers-color-scheme 切换，手动主题不被系统覆盖', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.emulateMedia({ colorScheme: 'dark' });
@@ -29,7 +29,7 @@ test('跟随系统：随 prefers-color-scheme 切换，手动主题不被系统�
     await page.evaluate(() => document.documentElement.classList.add('app'));
 
     const auto = await page.evaluate(() => {
-      ACT.settheme('跟随系统');
+      ACT.settheme('auto');
       return { theme: document.documentElement.dataset.theme };
     });
     assert.equal(auto.theme, 'dark', '系统暗色时跟随系统应为暗色');
@@ -40,7 +40,7 @@ test('跟随系统：随 prefers-color-scheme 切换，手动主题不被系统�
     assert.equal(light, 'light', '系统切到亮色后应自动跟随');
 
     const manual = await page.evaluate(() => {
-      ACT.settheme('暗色');
+      ACT.settheme('dark');
       return document.documentElement.dataset.theme;
     });
     assert.equal(manual, 'dark', '手动暗色应立即生效');
@@ -51,7 +51,7 @@ test('跟随系统：随 prefers-color-scheme 切换，手动主题不被系统�
     assert.equal(stillDark, 'dark', '手动主题不应被系统切换覆盖');
 
     const light2 = await page.evaluate(() => {
-      ACT.settheme('亮色');
+      ACT.settheme('light');
       return document.documentElement.dataset.theme;
     });
     assert.equal(light2, 'light', '手动亮色应立即生效');
@@ -64,14 +64,14 @@ test('跟随系统：随 prefers-color-scheme 切换，手动主题不被系统�
 test('主题色：点击色块后高亮选中态跟着移动，而不是一直停在红色', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
 
     const r = await page.evaluate(() => {
       document.documentElement.classList.add('app');
-      store.route = 'settings'; store.set.tab = '外观'; render();
+      store.route = 'settings'; store.set.tab = 'appearance'; render();
       const before = [...document.querySelectorAll('#content .swatch.on')].map(x => x.dataset.arg);
       const blue = [...document.querySelectorAll('#content .swatch')].find(x => x.dataset.arg === 'blue');
       if (blue) blue.click();

@@ -28,7 +28,7 @@ const menuItems = page => page.evaluate(() =>
 test('左下角用户菜单：点得开、项对、位置贴着头像上方', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -58,7 +58,7 @@ test('左下角用户菜单：点得开、项对、位置贴着头像上方', { 
 test('专辑 / 歌手 / 歌单菜单：都能打开且项正确', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });

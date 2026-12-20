@@ -29,7 +29,7 @@ const ARTIST = '成都集团 / 马思唯 / KnowKnow / Melo / PSY.P / Ty. / 李�
 
 async function render(breakInner) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -64,7 +64,7 @@ async function render(breakInner) {
 
 test('进度数字与进度条始终同源：暂停后不会一个停在真实位置、一个归零', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -92,7 +92,7 @@ test('进度数字与进度条始终同源：暂停后不会一个停在真实�
 
 test('悬停音量条显示 0-100 的音量数值，拖动时同步', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 }, deviceScaleFactor: 1.25 });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });

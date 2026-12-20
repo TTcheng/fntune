@@ -1,6 +1,6 @@
 /* p1.test.mjs — P1 清理回归（需要 Chromium）
  * 判据：液态玻璃 / 高级动画开关真正改变渲染；首页显示真实加载时间（不再写死 09:12）；
- *       搜索历史能写入设置并恢复；界面语言保留但明确标注「即将支持」且不可交互。 */
+ *       搜索历史能写入设置并恢复；界面语言可即时切换并迁移旧设置。 */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -21,7 +21,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 
 async function openPage() {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -124,23 +124,83 @@ test('搜索历史写入设置并在启动时恢复', { skip }, async () => {
   }
 });
 
-test('界面语言：保留选项但标明即将支持且不可点击', { skip }, async () => {
+test('界面语言：三语即时切换并保留设置', { skip }, async () => {
   const { browser, page, errors } = await openPage();
   try {
-    const r = await page.evaluate(() => {
-      store.route = 'settings'; store.set.tab = '外观'; render();
-      const txt = document.querySelector('#content').textContent;
+    const initial = await page.evaluate(() => {
+      store.route = 'settings'; store.set.tab = 'appearance'; render();
       return {
-        txt,
-        interactive: document.querySelectorAll('[data-act="setopt:lang"]').length,
-        langField: 'lang' in store.set
+        txt: document.querySelector('#content').textContent,
+        opts: [...document.querySelectorAll('[data-act="setlang"]')].map(x => x.dataset.arg)
       };
     });
-    assert.ok(r.txt.includes('界面语言'));
-    assert.ok(r.txt.includes('简体中文') && r.txt.includes('繁體中文') && r.txt.includes('English'));
-    assert.ok(r.txt.includes('即将支持'), '应明确标注即将支持');
-    assert.equal(r.interactive, 0, '不能再是可点但没有效果的假开关');
-    assert.equal(r.langField, false, '不再保留无读取方的 lang 字段');
+    assert.ok(initial.txt.includes('界面语言'));
+    assert.deepEqual(initial.opts, ['zh-CN', 'zh-TW', 'en-US', 'auto']);
+    assert.ok(!initial.txt.includes('即将支持'));
+
+    const en = await page.evaluate(() => {
+      document.querySelector('[data-act="setlang"][data-arg="en-US"]').click();
+      return {
+        locale: I18N.locale, lang: document.documentElement.lang, title: document.title,
+        pref: store.set.lang, nav: document.querySelector('#sidebar .nav span').textContent,
+        heading: document.querySelector('#content h1').textContent,
+        body: document.querySelector('#content').textContent
+      };
+    });
+    assert.equal(en.locale, 'en-US');
+    assert.equal(en.lang, 'en-US');
+    assert.equal(en.pref, 'en-US');
+    assert.ok(en.title.includes('Music Client'));
+    assert.equal(en.nav, 'Home');
+    assert.equal(en.heading, 'Settings');
+    assert.ok(en.body.includes('Display language'));
+
+    const tw = await page.evaluate(() => {
+      document.querySelector('[data-act="setlang"][data-arg="zh-TW"]').click();
+      return { locale: I18N.locale, lang: document.documentElement.lang, heading: document.querySelector('#content h1').textContent, body: document.querySelector('#content').textContent };
+    });
+    assert.equal(tw.locale, 'zh-TW');
+    assert.equal(tw.lang, 'zh-TW');
+    assert.equal(tw.heading, '設定');
+    assert.ok(tw.body.includes('介面語言'));
+
+    const back = await page.evaluate(() => {
+      document.querySelector('[data-act="setlang"][data-arg="zh-CN"]').click();
+      return { locale: I18N.locale, heading: document.querySelector('#content h1').textContent };
+    });
+    assert.equal(back.locale, 'zh-CN');
+    assert.equal(back.heading, '设置');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('旧设置迁移：中文枚举值恢复为规范 ID 并应用语言', { skip }, async () => {
+  const { browser, page, errors } = await openPage();
+  try {
+    const r = await page.evaluate(async () => {
+      const saved = {
+        set: { tab: '外观', spectrum: '点阵', specColor: '跟随封面', eqPreset: '流行', lang: 'en-US' },
+        theme: 'dark', accent: 'red', history: ['x']
+      };
+      FN.loadSettings = async () => saved;
+      FN.saveSettings = async () => {};
+      await restoreSettings();
+      render();
+      return {
+        tab: store.set.tab, spectrum: store.set.spectrum, specColor: store.set.specColor,
+        eqPreset: store.set.eqPreset, lang: store.set.lang, locale: I18N.locale,
+        title: document.title
+      };
+    });
+    assert.equal(r.tab, 'appearance');
+    assert.equal(r.spectrum, 'dots');
+    assert.equal(r.specColor, 'cover');
+    assert.equal(r.eqPreset, 'pop');
+    assert.equal(r.lang, 'en-US');
+    assert.equal(r.locale, 'en-US');
+    assert.ok(r.title.includes('Music Client'));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -21,14 +21,14 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 
 async function openSettings() {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
   await page.waitForTimeout(300);
   await page.evaluate(() => {
     document.documentElement.classList.add('app');
-    store.route = 'settings'; store.set.tab = '播放'; render();
+    store.route = 'settings'; store.set.tab = 'playback'; render();
   });
   await page.waitForTimeout(300);
   return { browser, page, errors };
@@ -92,7 +92,7 @@ test('切换均衡器预设会写入 bands 并推给图', { skip }, async () => 
     FN.setEq = (bands, on) => { applied.push(bands.slice()); return true; };
     FN.graphReady = () => true;
     const presets = [...document.querySelectorAll('[data-act="eqpreset"]')];
-    const target = presets.find(p => p.textContent.trim() === '流行') || presets[0];
+    const target = presets.find(p => p.dataset.arg === 'pop') || presets[0];
     target.click();
     await new Promise(r2 => setTimeout(r2, 100));
     return { applied, preset: store.set.eqPreset, eq: store.set.eq };

@@ -20,7 +20,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 
 async function openPage() {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -32,7 +32,7 @@ test('歌词翻译已移除：设置与播放页都不再有翻译开关/译文�
   const { browser, page, errors } = await openPage();
   try {
     const r = await page.evaluate(() => {
-      store.route = 'settings'; store.set.tab = '歌词'; render();
+      store.route = 'settings'; store.set.tab = 'lyrics'; render();
       const settingsText = document.querySelector('#content').textContent;
       store.overlay = 'player'; store.route = 'home'; render();
       const ov = document.querySelector('#win > .overlay');

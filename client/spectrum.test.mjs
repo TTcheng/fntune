@@ -24,7 +24,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 
 async function openPlayer() {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -51,13 +51,13 @@ test('频谱样式与配色真的生效（不再是死开关）', { skip }, asyn
   const { browser, page } = await openPlayer();
   const r = await page.evaluate(() => {
     const out = [];
-    for (const s of ['常规', '点阵', '彩色波形', '彩色分段', '跟随背景']) {
+    for (const s of ['bar', 'dots', 'wave', 'segments', 'background']) {
       store.set.spectrum = s;
       render();
       const box = document.querySelector('#win .spectrum');
       out.push(box ? box.className : '');
     }
-    store.set.specColor = '跟随封面';
+    store.set.specColor = 'cover';
     render();
     const box = document.querySelector('#win .spectrum');
     const vars = box ? box.getAttribute('style') : '';
@@ -84,13 +84,13 @@ test('没有分析器时画静止基线，不编造频谱数据', { skip }, asyn
 test('设置页点击「音频频谱 / 频谱配色」按钮真的生效', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
     await page.evaluate(() => {
       document.documentElement.classList.add('app');
-      store.route = 'settings'; store.set.tab = '外观'; render();
+      store.route = 'settings'; store.set.tab = 'appearance'; render();
     });
 
     const clickRow = async (label, option) => {
@@ -115,7 +115,7 @@ test('设置页点击「音频频谱 / 频谱配色」按钮真的生效', { ski
         on: row ? (row.querySelector('.seg span.on')?.textContent || '') : ''
       };
     });
-    assert.equal(style.value, '点阵', '点击后 store.set.spectrum 应更新');
+    assert.equal(style.value, 'dots', '点击后 store.set.spectrum 应更新');
     assert.equal(style.on, '点阵', '选中态应切到「点阵」');
 
     await clickRow('频谱配色', '跟随封面');
@@ -127,7 +127,7 @@ test('设置页点击「音频频谱 / 频谱配色」按钮真的生效', { ski
         on: row ? (row.querySelector('.seg span.on')?.textContent || '') : ''
       };
     });
-    assert.equal(color.value, '跟随封面', '点击后 store.set.specColor 应更新');
+    assert.equal(color.value, 'cover', '点击后 store.set.specColor 应更新');
     assert.equal(color.on, '跟随封面', '选中态应切到「跟随封面」');
 
     // 回到沉浸播放页，样式与配色变量应随之生效

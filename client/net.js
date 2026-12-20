@@ -8,37 +8,48 @@ const MEDIA_ORIGIN = 'http://fnmedia.localhost';
 const FN = (() => {
   const hasTauri = !!(window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke);
   const invoke = hasTauri ? window.__TAURI__.core.invoke : null;
+  const tr = (key, params) => (typeof I18N !== 'undefined' ? I18N.t(key, params) : key);
+  const makeError = (code, params, detail) => {
+    if (typeof I18N !== 'undefined' && I18N.error) return I18N.error(code, params, detail);
+    const err = new Error(detail || code);
+    err.code = code;
+    err.i18n = { code, params: params || {}, detail: detail || '' };
+    return err;
+  };
+  const errText = e => (typeof I18N !== 'undefined' && I18N.errorText)
+    ? I18N.errorText(e)
+    : (e && e.message) || String(e || '');
 
   /* ============ 地址解析与校验（信任边界；纯函数，net.test.mjs 覆盖） ============ */
   function parseAddress(raw) {
     const s = String(raw || '').trim();
-    if (!s) return { ok: false, err: '请输入服务器地址' };
-    if (/[\s<>"'`\\^|]/.test(s)) return { ok: false, err: '地址含非法字符' };
+    if (!s) return { ok: false, code: 'error.address.required' };
+    if (/[\s<>"'`\\^|]/.test(s)) return { ok: false, code: 'error.address.illegal' };
     let rest = s, scheme = '';
     const sm = s.match(/^(https?):\/\/(.+)$/i);
     if (sm) { scheme = sm[1].toLowerCase(); rest = sm[2]; }
-    else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return { ok: false, err: '仅支持 http/https 地址' };
-    if (/[\/?#%@]/.test(rest)) return { ok: false, err: '地址只能包含主机与端口' };
+    else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return { ok: false, code: 'error.address.scheme' };
+    if (/[\/?#%@]/.test(rest)) return { ok: false, code: 'error.address.hostPortOnly' };
     let host, port = null;
     const m6 = rest.match(/^\[([0-9a-f:.]+)\](?::(\d+))?$/i);
     if (m6) { host = m6[1]; port = m6[2] ?? null; }
     else {
       const idx = rest.lastIndexOf(':');
       if (idx > -1 && rest.indexOf(':') === idx) { host = rest.slice(0, idx); port = rest.slice(idx + 1); }
-      else if (rest.indexOf(':') > -1) return { ok: false, err: 'IPv6 地址请用 [xx::xx] 格式' };
+      else if (rest.indexOf(':') > -1) return { ok: false, code: 'error.address.ipv6Format' };
       else host = rest;
     }
-    if (!host) return { ok: false, err: '缺少主机名' };
+    if (!host) return { ok: false, code: 'error.address.missingHost' };
     const domain = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
     const v4 = host.split('.');
     const isV4 = v4.length === 4 && v4.every(o => /^\d{1,3}$/.test(o) && +o <= 255);
     const isV6 = !!m6;
     if (isV6) {
-      try { new URL(`https://[${host}]`); } catch { return { ok: false, err: 'IPv6 地址不合法' }; }
+      try { new URL(`https://[${host}]`); } catch { return { ok: false, code: 'error.address.ipv6Invalid' }; }
     }
-    if (!domain.test(host) && !isV4 && !isV6) return { ok: false, err: '主机名不合法' };
+    if (!domain.test(host) && !isV4 && !isV6) return { ok: false, code: 'error.address.hostInvalid' };
     let p = null;
-    if (port !== null && port !== '') { p = +port; if (!Number.isInteger(p) || p < 1 || p > 65535) return { ok: false, err: '端口需在 1–65535' }; }
+    if (port !== null && port !== '') { p = +port; if (!Number.isInteger(p) || p < 1 || p > 65535) return { ok: false, code: 'error.address.portRange' }; }
     // fnOS 约定：5666 http → 302 → https 5667；统一以 https:5667 为 API 基址
     const apiPort = p === null ? 5667 : (p === 5666 ? 5667 : p);
     return { ok: true, host, port: p, apiPort, scheme, base: `https://${isV6 ? `[${host}]` : host}:${apiPort}` };
@@ -49,7 +60,7 @@ const FN = (() => {
     let host;
     try { host = new URL(base).hostname.toLowerCase().replace(/\.$/, ''); }
     catch { return ''; }
-    if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]') return '本机';
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]') return 'local';
     // IPv4-mapped IPv6 uses the same address classification as IPv4.
     const mapped = host.match(/^\[::ffff:([0-9a-f]+):([0-9a-f]+)\]$/);
     if (mapped) {
@@ -60,28 +71,28 @@ const FN = (() => {
     }
     if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
       const [a, b] = host.split('.').map(Number);
-      if (a === 127) return '本机';
-      if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return '局域网';
-      return '公网地址';
+      if (a === 127) return 'local';
+      if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) return 'lan';
+      return 'public';
     }
-    if (host.startsWith('[')) return /^\[(?:f[cd]|fe[89ab])/.test(host) ? '局域网' : '公网地址';
-    return '域名连接';
+    if (host.startsWith('[')) return /^\[(?:f[cd]|fe[89ab])/.test(host) ? 'lan' : 'public';
+    return 'domain';
   }
 
   function classifyResolvedIps(ips) {
     const types = new Set(ips.map(ip => connectionType(`https://${ip.includes(':') ? `[${ip}]` : ip}`)).filter(Boolean));
-    if (types.size > 1) return '混合地址';
-    return types.values().next().value || '域名连接';
+    if (types.size > 1) return 'mixed';
+    return types.values().next().value || 'domain';
   }
 
   let resolutionId = 0;
   async function refreshConnectionType() {
     const id = ++resolutionId;
     const base = store.serverBase;
-    if (!hasTauri || connectionType(base) !== '域名连接') return false;
+    if (!hasTauri || connectionType(base) !== 'domain') return false;
     let type;
     try { type = classifyResolvedIps(await invoke('resolve_server_ips')); }
-    catch { type = '域名连接'; }
+    catch { type = 'domain'; }
     if (id !== resolutionId || base !== store.serverBase || type === store.serverConnectionType) return false;
     store.serverConnectionType = type;
     return true;
@@ -104,9 +115,12 @@ const FN = (() => {
     return { field: f, order: o };
   }
   const stripCoverPrefix = id => { const t = String(id || '').trim(); for (const p of ['track_', 'album_', 'artist_']) if (t.startsWith(p)) return t.slice(p.length) || null; return t || null; };
-  const ENVELOPE_ERR = { 99999: '会话已过期，请重新登录', 120001: '登录状态无效，请重新登录' };
+  const ENVELOPE_ERR = { 99999: 'error.auth.expired', 120001: 'error.auth.invalid' };
   function envelopeError(code, msg) {
-    const error = new Error(ENVELOPE_ERR[code] || msg || `请求失败（${code}）`);
+    let error;
+    if (ENVELOPE_ERR[code]) error = makeError(ENVELOPE_ERR[code], {}, msg || '');
+    else if (msg) error = makeError('error.server.response', { code, message: msg }, msg);
+    else error = makeError('error.request.failed', { code }, '');
     error.code = code;
     return error;
   }
@@ -150,28 +164,29 @@ const FN = (() => {
     const d = typeof v === 'number'
       ? new Date(v < 1e12 ? v * 1000 : v)
       : new Date(v);
-    return isNaN(d.getTime()) ? String(v) : d.toLocaleString('zh-CN');
+    if (isNaN(d.getTime())) return String(v);
+    return typeof I18N !== 'undefined' && I18N.dateTime ? I18N.dateTime(d) : d.toLocaleString('zh-CN');
   }
-  /* 歌曲信息行：全部来自服务端真实字段，没有的就不写这一行（不编造路径）。 */
+  /* 歌曲信息行：全部来自服务端真实字段，没有的就不写这一行（不编造路径）。标签存目录键，由视图按当前语言渲染。 */
   function trackInfoRows(t) {
     if (!t) return [];
     const spec = t.spec || {};
     const rows = [];
     const add = (k, v) => { if (v !== undefined && v !== null && v !== '') rows.push([k, String(v)]); };
-    add('歌曲', t.t);
-    add('歌手', t.a);
-    add('专辑', t.al);
-    add('时长', mmss(t.d || 0));
-    add('格式', t.fmt);
-    add('音质', t.q);
-    add('大小', t.size);
-    if (spec.sampleRate) add('采样率', (spec.sampleRate / 1000).toFixed(spec.sampleRate % 1000 ? 1 : 0) + ' kHz');
-    if (spec.bitDepth) add('位深', spec.bitDepth + ' bit');
-    if (spec.bitrate) add('码率', fmtBitrate(spec.bitrate));
-    add('文件名', fileNameOf(t));
-    if (spec.path) add('文件路径', spec.path);
-    add('GUID', t.guid);
-    if (t.createdAt) add('入库时间', fmtTime(t.createdAt));
+    add('info.song', t.t);
+    add('info.artist', t.a);
+    add('info.album', t.al);
+    add('info.duration', mmss(t.d || 0));
+    add('info.format', t.fmt);
+    add('info.quality', t.q);
+    add('info.size', t.size);
+    if (spec.sampleRate) add('info.sampleRate', (spec.sampleRate / 1000).toFixed(spec.sampleRate % 1000 ? 1 : 0) + ' kHz');
+    if (spec.bitDepth) add('info.bitDepth', spec.bitDepth + ' bit');
+    if (spec.bitrate) add('info.bitrate', fmtBitrate(spec.bitrate));
+    add('info.fileName', fileNameOf(t));
+    if (spec.path) add('info.filePath', spec.path);
+    add('info.guid', t.guid);
+    if (t.createdAt) add('info.createdAt', fmtTime(t.createdAt));
     return rows;
   }
   /* 剪贴板：先走同步 execCommand（仍在用户手势里，WebView2/Chromium 都可用），
@@ -207,7 +222,7 @@ const FN = (() => {
     const spec = t.audioSpec || {};
     const artists = (Array.isArray(t.artists) ? t.artists : []).map(a => (a && a.name) || '').filter(Boolean);
     return {
-      id: t.guid, guid: t.guid, t: t.title || spec.path || '未知曲目', a: artists.join(' / ') || '未知歌手',
+      id: t.guid, guid: t.guid, t: t.title || spec.path || tr('state.unknownTrack'), a: artists.join(' / ') || tr('state.unknownArtist'),
       al: (t.album && t.album.name) || '', d: Math.round((t.duration || 0) / 1000),
       fmt: (spec.format || spec.codec || '').toUpperCase(), q: qualityOf(spec), size: humanSize(spec.size),
       fav: 0, cue: !!t.isCue, coverId: t.coverId || (t.album && t.album.coverId) || null,
@@ -224,7 +239,7 @@ const FN = (() => {
       : a.createdAt != null ? a.createdAt
         : a.addedAt != null ? a.addedAt : null;
     return {
-      id: a.guid, t: a.name || '未知专辑', a: artists.join(' / ') || '未知歌手',
+      id: a.guid, t: a.name || tr('state.unknownAlbum'), a: artists.join(' / ') || tr('state.unknownArtist'),
       y, n: a.trackCount != null ? a.trackCount : (a.tracks ? a.tracks.length : 0),
       fmt: spec ? (spec.format || '').toUpperCase() : '', q: qualityOf(spec),
       pal: PALS[hash(a.guid || a.name || '') % PALS.length], coverId: a.coverId || null,
@@ -289,12 +304,12 @@ const FN = (() => {
     }
   }
   async function api(method, path, query, body) {
-    if (!invoke) throw new Error('FN: 无 Tauri 环境');
+    if (!invoke) throw makeError('error.noTauri');
     const env = await withRetry(
       () => invoke('api', { method, path, query: query || null, body: body || null }),
       { method }
     );
-    if (!env || typeof env.code !== 'number') throw new Error('响应格式错误');
+    if (!env || typeof env.code !== 'number') throw makeError('error.response.invalid');
     if (env.code !== 0) throw envelopeError(env.code, env.msg);
     return env.data;
   }
@@ -327,15 +342,15 @@ const FN = (() => {
 
   async function probe(addr) {
     const a = parseAddress(addr);
-    if (!a.ok) throw new Error(a.err);
+    if (!a.ok) throw makeError(a.code);
     const cfg = await invoke('probe', { addr: a.base });
     return cfg; // {serverName, serverVersion, initialized}
   }
   async function login(addr, username, password) {
     const a = parseAddress(addr);
-    if (!a.ok) throw new Error(a.err);
-    if (!username.trim()) throw new Error('请输入用户名');
-    if (!password) throw new Error('请输入密码');
+    if (!a.ok) throw makeError(a.code);
+    if (!username.trim()) throw makeError('error.auth.usernameRequired');
+    if (!password) throw makeError('error.auth.passwordRequired');
     const r = await invoke('login', { addr: a.base, username: username.trim(), password });
     return r; // {user, base, server_name, server_version}
   }
@@ -376,6 +391,10 @@ const FN = (() => {
   async function saveSettings(v) {
     if (!hasTauri) return;
     try { await invoke('settings_set', { v }); } catch (e) { /* 落盘失败不影响使用 */ }
+  }
+  async function traySetLocale(locale) {
+    if (!hasTauri) return;
+    return invoke('tray_set_locale', { locale });
   }
 
   /* ============ 搜索 ============ */
@@ -502,7 +521,7 @@ const FN = (() => {
       await POST('/play-history/delete', { trackGUIDs: list });
       return true;
     } catch (e) {
-      toast('清空播放记录失败：' + e.message);
+      toast({ key: 'error.libraryHistory.clearFailed', params: { detail: errText(e) } });
       return false;
     }
   }
@@ -851,7 +870,14 @@ const FN = (() => {
       const t = h && (h.track || h);
       if (!t || !t.guid) return null;
       const ts = h.playedAt || h.createdAt;
-      return { id: t.guid, at: ts ? new Date(ts * (ts > 1e12 ? 1 : 1000)).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '' };
+      let atTs = null;
+      if (typeof ts === 'number' && Number.isFinite(ts)) atTs = ts < 1e12 ? ts * 1000 : ts;
+      else if (typeof ts === 'string' && ts.trim()) {
+        const n = Number(ts);
+        atTs = Number.isFinite(n) ? (n < 1e12 ? n * 1000 : n) : Date.parse(ts);
+        if (!Number.isFinite(atTs)) atTs = null;
+      }
+      return { id: t.guid, atTs };
     }).filter(Boolean);
     refill(LYRICS, []);
     rebuildDerived(favIds, recent);
@@ -883,7 +909,7 @@ const FN = (() => {
       next(true);
       rerender();
     });
-    audio.addEventListener('error', () => { if (store.playing) toast('该曲目暂时无法播放'); });
+    audio.addEventListener('error', () => { if (store.playing) toast({ key: 'error.track.unplayable' }); });
     /* 建图之后 <audio> 的声音全部走 WebAudio 图；
        上下文被系统挂起（休眠 / 长时间后台）会变成哑巴 —— 播放时拉回来。 */
     audio.addEventListener('play', () => { if (graphReady()) resumeGraph(); });
@@ -1059,13 +1085,13 @@ const FN = (() => {
       try {
         await POST('/track/transcode', { guid, output: { codec: 'flac', bitrate: 256 } });
       } catch (e) {
-        if (request === playbackRequest) toast('转码播放失败');
+        if (request === playbackRequest) toast({ key: 'error.transcode.failed' });
         return false;
       }
       let attached = false;
       if (request === playbackRequest) {
         try { attached = playHls(guid, at, request); }
-        catch (e) { destroyHls(); toast('转码播放失败'); }
+        catch (e) { destroyHls(); toast({ key: 'error.transcode.failed' }); }
       }
       if (!attached) {
         await quitTranscode(guid);
@@ -1109,7 +1135,7 @@ const FN = (() => {
   /* 用 hls.js 播放转码流 */
   function playHls(guid, at, request) {
     if (!window.Hls || !window.Hls.isSupported()) {
-      toast('当前环境不支持 HLS 播放');
+      toast({ key: 'error.hls.unsupported' });
       return false;
     }
     const a = ensureAudio();
@@ -1126,7 +1152,7 @@ const FN = (() => {
       if (data && data.fatal) {
         if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) player.startLoad();
         else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) player.recoverMediaError();
-        else toast('转码播放失败');
+        else toast({ key: 'error.transcode.failed' });
       }
     });
     player.loadSource(url);
@@ -1164,8 +1190,8 @@ const FN = (() => {
         return startTranscode(guid, at, request);
       }
       if (name === 'AbortError') return;   // 切歌 / 暂停打断，忽略
-      if (name === 'NotAllowedError') { toast('浏览器阻止了自动播放，请点击播放'); return; }
-      toast('该曲目暂时无法播放');
+      if (name === 'NotAllowedError') { toast({ key: 'error.autoplay.blocked' }); return; }
+      toast({ key: 'error.track.unplayable' });
     });
   }
   function pauseReal(preservePosition = false) {
@@ -1198,7 +1224,7 @@ const FN = (() => {
       return true;
     } catch (e) {
       on ? store.favs.add(id) : store.favs.delete(id);
-      toast('收藏操作失败：' + e.message);
+      toast({ key: 'error.favorite.failed', params: { detail: errText(e) } });
       return false;
     }
   }
@@ -1227,7 +1253,7 @@ const FN = (() => {
     if (failed.length) {
       // 只回滚失败的那些，已成功的保持收藏
       failed.forEach(id => on ? store.favs.delete(id) : store.favs.add(id));
-      toast(`${failed.length} 首${on ? '收藏' : '取消收藏'}失败`);
+      toast({ key: on ? 'error.favorite.batchFailed' : 'error.favorite.batchUnfavoriteFailed', params: { count: failed.length } });
       return false;
     }
     return true;
@@ -1260,7 +1286,7 @@ const FN = (() => {
     try {
       await loadLibrary({ preservePlayback: true });
       rerender();
-      toast('已重新连接');
+      toast({ key: 'toast.reconnected' });
     } catch (e) { /* loadLibrary 已在失败时排下一次 */ }
   }
   function bindReconnect() {
@@ -1280,7 +1306,7 @@ const FN = (() => {
   async function loadLibrary({ preservePlayback = false } = {}) {
     const saved = preservePlayback ? savePlayback() : null;
     store.libraryStatus = 'loading';
-    store.conn = '连接中…';
+    store.connState = 'connecting';
     // ponytail: refresh on session load or reconnect. DNS does not identify the selected peer.
     refreshConnectionType().then(changed => { if (changed) rerender(); });
     try {
@@ -1292,7 +1318,7 @@ const FN = (() => {
       await restorePlayback();
       store.libraryStatus = 'ready';
       store.online = true;
-      store.conn = '已连接';
+      store.connState = 'connected';
       store.hint = null;
       store.libLoadedAt = Date.now();
       clearReconnect();
@@ -1302,13 +1328,13 @@ const FN = (() => {
       if (e && (e.code === 99999 || e.code === 120001)) {
         clearReconnect();
         store.libraryStatus = 'signed-out';
-        store.conn = '未登录';
+        store.connState = 'signed-out';
         store.overlay = 'login';
-        store.loginError = e.message;
+        store.loginError = { error: e };
       } else {
         store.libraryStatus = 'unavailable';
-        store.conn = '不可用';
-        store.hint = { text: '无法加载音乐库：' + ((e && e.message) || e) + '（将自动重试）', act: 'reconnect', actText: '重试' };
+        store.connState = 'unavailable';
+        store.hint = { key: 'error.library.loadFailed', params: { detail: errText(e) }, act: 'reconnect', arg: '', actTextKey: 'common.retry' };
         scheduleReconnect();
       }
       throw e;
@@ -1329,12 +1355,12 @@ const FN = (() => {
     if (!sess || !sess.ok) {
       store.libraryStatus = 'signed-out';
       store.online = false;
-      store.conn = '未登录';
+      store.connState = 'signed-out';
       store.overlay = 'login';
-      store.loginError = sess && sess.error || '';
+      store.loginError = sess && sess.error ? { error: sess.error } : null;
       return true;
     }
-    store.login.user = (sess.user && sess.user.name) || '用户';
+    store.login.user = (sess.user && sess.user.name) || tr('state.user');
     setServer(sess);
     try {
       await loadLibrary();
@@ -1401,7 +1427,7 @@ const FN = (() => {
     api, GET, POST, probe, login, restoreSession, logout, loadLibrary,
     mediaUrl, coverUrl, coverHTML, playReal, pauseReal, seekReal, volumeReal, tickReal,
     favToggle, favToggleMany, favToggleManyOff, boot, playable, fillLogin, restorePlayback, reportErr, playbackState, savePlayback, loadPlayback, scheduleSave,
-    loadSettings, saveSettings, invalidate, addSongs,
+    loadSettings, saveSettings, traySetLocale, invalidate, addSongs,
     copyText, fileNameOf, trackInfoRows, fmtTime,
   parseLRC, loadLyrics, albumDetail, artistDetail, playlistDetail, genreDetail, search, searchSuggest,
   testTranscodePlay, playlistPreviews,

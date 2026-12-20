@@ -8,6 +8,7 @@
 //!
 //! 版本比较与链接白名单在 `update_core`（纯逻辑，可单独跑单测）。
 
+use crate::i18n;
 use crate::update_core::{clean_notes, is_newer, url_allowed};
 use serde::Serialize;
 use serde_json::Value;
@@ -48,19 +49,24 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(10))
             .build()
-            .map_err(|e| format!("网络客户端初始化失败: {e}"))?;
+            .map_err(|e| i18n::detail("error.update.clientInit", e))?;
         let resp = client
             .get(RELEASES_API)
             .header("Accept", "application/vnd.github+json")
             .send()
-            .map_err(|e| format!("无法访问 GitHub: {e}"))?;
+            .map_err(|e| i18n::detail("error.update.github", e))?;
         if !resp.status().is_success() {
-            return Err(format!("GitHub 返回 HTTP {}", resp.status().as_u16()));
+            return Err(i18n::params(
+                "error.update.http",
+                serde_json::json!({ "status": resp.status().as_u16() }),
+            ));
         }
-        let v: Value = resp.json().map_err(|_| "响应不是 JSON".to_string())?;
+        let v: Value = resp
+            .json()
+            .map_err(|_| i18n::err("error.update.json"))?;
         let tag = v["tag_name"].as_str().unwrap_or("").trim().to_string();
         if tag.is_empty() {
-            return Err("发布信息里没有版本号".into());
+            return Err(i18n::err("error.update.noVersion"));
         }
         // URL 来自网络响应 —— 只接受本仓库发布页，否则退回 releases 列表页
         let url = v["html_url"]
@@ -80,7 +86,7 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
         })
     })
     .await
-    .map_err(|_| "检查更新任务异常退出".to_string())?
+    .map_err(|_| i18n::err("error.update.task"))?
 }
 
 /// 在系统默认浏览器里打开下载页。
@@ -90,14 +96,14 @@ pub async fn update_check() -> Result<UpdateInfo, String> {
 #[tauri::command]
 pub fn open_release_page(url: String) -> Result<(), String> {
     if !url_allowed(&url, REPO_OWNER, REPO_NAME) {
-        return Err("只允许打开本项目的发布页".into());
+        return Err(i18n::err("error.update.openRestricted"));
     }
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("cmd")
             .args(["/C", "start", "", &url])
             .spawn()
-            .map_err(|e| format!("打开浏览器失败: {e}"))?;
+            .map_err(|e| i18n::detail("error.update.browser", e))?;
     }
     #[cfg(not(target_os = "windows"))]
     {

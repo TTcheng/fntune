@@ -22,7 +22,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 
 async function openPage() {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -58,7 +58,7 @@ test('专辑网格：窗口化渲染、深滚动换窗、触底与缩放', { ski
         ALBUMS.push({ id: 'g' + i, t: '合成专辑 ' + i, a: '合成歌手', y: '2024', n: 10, fmt: 'FLAC', q: '', pal: PALS[0], coverId: null });
       }
       store.albums.view = 'grid';
-      store.albums.chip = '全部';
+      store.albums.chip = 'all';
       go('albums');
     });
     await page.waitForTimeout(200);
@@ -162,7 +162,7 @@ test('歌单 / 搜索专辑 / 收藏专辑网格同样窗口化', { skip }, asyn
         albums.push({ id: 'sa' + i, t: '搜索专辑 ' + i, a: '歌手', y: '2024', n: 8, fmt: 'FLAC', q: '', pal: PALS[0], coverId: null });
       }
       store.search.q = '合';
-      store.search.tab = '专辑';
+      store.search.tab = 'albums';
       store.searchResult = { tracks: [], albums, artists: [], playlists: [] };
       go('search');
       await new Promise(r => requestAnimationFrame(r));
@@ -179,7 +179,7 @@ test('歌单 / 搜索专辑 / 收藏专辑网格同样窗口化', { skip }, asyn
         SONGS.push({ id: 'fs' + i, alId: 'fa' + i, t: '曲 ' + i, a: '歌手', al: '收藏专辑 ' + i, d: 100, fmt: 'FLAC', q: '', size: '' });
       }
       store.favs = new Set(SONGS.filter(s => /^fs/.test(s.id)).map(s => s.id));
-      go('favorites', { tab: '专辑' });
+      go('favorites', { tab: 'albums' });
       await new Promise(r => requestAnimationFrame(r));
       const top = window.__gridSnap();
       const sc = document.querySelector('#content .page .pbody:not(.sub)');

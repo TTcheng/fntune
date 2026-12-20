@@ -22,14 +22,14 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 test('五个假 UI 已从设置、服务器、用户与歌手页移除', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
     await page.evaluate(() => document.documentElement.classList.add('app'));
 
     const play = await page.evaluate(() => {
-      store.route = 'settings'; store.set.tab = '播放'; render();
+      store.route = 'settings'; store.set.tab = 'playback'; render();
       return {
         text: document.querySelector('#content').textContent,
         cache: document.querySelectorAll('[data-act="setopt:autoCache"]').length,

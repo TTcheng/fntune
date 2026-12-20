@@ -44,7 +44,7 @@ const toastText = page => page.evaluate(() => {
 test('歌曲「更多」菜单：九项齐全，且贴着被点的按钮弹出', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1600, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -78,7 +78,7 @@ test('歌曲「更多」菜单：九项齐全，且贴着被点的按钮弹出',
 test('歌曲「更多」菜单：播放 / 下一首 / 加入播放列表 都产生真实效果并给出反馈', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1600, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -108,7 +108,7 @@ test('歌曲「更多」菜单：播放 / 下一首 / 加入播放列表 都产�
 test('歌曲「更多」菜单：收藏 / 歌曲信息 / 复制文件名 / 查看专辑 / 查看歌手 / 添加到歌单 都是真的', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1600, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });

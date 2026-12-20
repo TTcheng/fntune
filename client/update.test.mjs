@@ -24,7 +24,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 
 async function openAbout(stub) {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 894 } });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -35,7 +35,7 @@ async function openAbout(stub) {
     window.__calls = [];
     FN.checkUpdate = () => { window.__calls.push('check'); return Promise.resolve(s); };
     FN.openReleasePage = u => { window.__calls.push('open:' + u); return Promise.resolve(true); };
-    store.route = 'settings'; store.set.tab = '关于'; render();
+    store.route = 'settings'; store.set.tab = 'about'; render();
   }, stub);
   await page.waitForTimeout(200);
   return { browser, page, errors };

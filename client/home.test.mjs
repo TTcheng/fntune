@@ -22,7 +22,7 @@ const skip = process.env.FNTUNE_REQUIRE_BROWSER ? false : (browserMissing || fal
 test('首页最近添加：显示本周真实入库数并展示最新 6 张', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
@@ -62,7 +62,7 @@ test('首页最近添加：显示本周真实入库数并展示最新 6 张', { 
 test('首页最近添加：没有入库时间时如实回退，不再写死 14 张', { skip }, async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
     await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
     await page.evaluate(() => {
       document.documentElement.classList.add('app');

@@ -42,4 +42,4 @@ node demo.mjs            # 录制 README 顶部的演示动图（需 ffmpeg 转 
 
 ## 范围
 
-内容为虚构 mock 数据，不接入真实曲库；仅 Windows 11 窗口外框；界面语言仅简体中文。交付的是视觉与交互规范，不含实现代码 —— 实现见仓库根目录的 [README.md](../README.md) 与 [FEATURES.md](../FEATURES.md)。
+内容为虚构 mock 数据，不接入真实曲库；仅 Windows 11 窗口外框；原型界面语言仅简体中文（生产客户端已支持简体中文 / 繁體中文 / English）。交付的是视觉与交互规范，不含实现代码 —— 实现见仓库根目录的 [README.md](../README.md) 与 [FEATURES.md](../FEATURES.md)。
