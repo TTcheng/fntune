@@ -251,6 +251,7 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .pb-now{display:flex;align-items:center;gap:12px;width:300px;min-width:0;overflow:hidden}
 /* 歌名/歌手：省略号裁剪。min-width:0 让 flex 子项能缩到内容以下，否则长标题会顶开
    .pb-now 并画到播放/上一首按钮上（实机症状）。overflow:hidden 兜住墨迹。 */
+.pb-now .pb-cover{display:contents}
 .pb-now .meta{min-width:0;flex:1;overflow:hidden}
 .pb-now .t{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pb-now .a{font-size:12px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -267,6 +268,10 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 /* 悬停音量条时显示当前音量（0-100）；数值与手柄同源，拖动时同步 */
 .pb-right .vol .bar .vtip{position:absolute;left:0;bottom:13px;transform:translateX(-50%);padding:1px 7px;border-radius:7px;background:var(--panel-2);border:1px solid var(--line-2);color:var(--text);font-size:11px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s;z-index:2}
 .pb-right .vol .bar:hover .vtip{opacity:1}
+/* 播放条按钮的悬停提示：操作名 + 快捷键；挂在 body 上，避免被 .pb-now 的 overflow:hidden 裁掉 */
+.kbd-tip{position:fixed;z-index:120;left:0;top:0;display:flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:8px;background:var(--panel-2);border:1px solid var(--line-2);box-shadow:0 8px 24px rgba(0,0,0,.35);color:var(--text);font-size:12px;white-space:nowrap;opacity:0;pointer-events:none;transform:translate(-50%,4px);transition:opacity .12s,transform .12s}
+.kbd-tip.on{opacity:1;transform:translate(-50%,0)}
+.kbd-tip kbd{height:18px;background:var(--hover);border-color:var(--line);color:var(--text-2)}
 .pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;color:var(--text-2);background:var(--hover);border:1px solid var(--line)}
 .pill .ic{color:var(--accent-text)}
 
@@ -318,6 +323,8 @@ html.shot .win{border-radius:0;border:0;box-shadow:none}
 .spectrum.sp-bg i{opacity:.42;filter:blur(.4px)}
 
 /* ============ 队列滑板 ============ */
+/* 透明点击区：点击抽屉以外的任意区域收起抽屉（层级低于 .drawer） */
+.dw-scrim{position:absolute;inset:0}
 .drawer{position:absolute;top:0;right:0;bottom:0;width:392px;z-index:35;background:var(--glass-2);backdrop-filter:blur(34px);border-left:1px solid var(--line-2);box-shadow:-24px 0 60px rgba(0,0,0,.35);display:flex;flex-direction:column}
 .dw-head{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 14px 0 18px;border-bottom:1px solid var(--line)}
 .dw-head h3{font-size:15px;font-weight:600}

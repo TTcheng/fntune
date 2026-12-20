@@ -1,6 +1,6 @@
 # FnTune 功能清单与实现状态
 
-> 快照日期：2026-12-20 · 对应版本：`v0.3.0`
+> 快照日期：2026-12-20 · 对应版本：`v0.3.1`
 > 服务端基线：fnOS `trim.music` v1.1.19 / `mediasrv` 0.8.46
 > 判定依据：实机验证 + 源码核对（`client/net.js` 的 API 调用点、`src-tauri/src/api.rs` 的白名单）
 >
@@ -338,11 +338,11 @@ favorite-track/create {trackGuid:  "<guid>"}  → {"code":100001,"msg":"unknown 
 |---|---|---|
 | Rust 单元测试 | `src-tauri/src/{api,media,tls,secret,store,update_core,smtc_core,log_rotate,media_core}.rs` | 44（SHA-256 向量、地址归一化、地址拒绝、路径白名单、HLS 文件名白名单、guid 白名单、base 拆分、指纹短格式、DPAPI 往返、密文识别、端点表白名单、四文件原子写与 .bak 回退、旧格式迁移、**版本比较 ×4、发布页链接白名单**、**SMTC 时间轴换算 / 按钮映射 / 元数据去重 ×7**、**日志轮转 ×3 / 媒体窗口读取 ×4** 等） |
 | 前端纯函数测试 | `client/{net,config,lifecycle,playbar,audio,smtc,p0}.test.mjs` | 69（地址解析、排序映射、封面前缀、错误码映射、字段映射、媒体 URL、LRC 解析 ×2、**收藏 trackGUID 参数名 ×5、播放历史 trackGUIDs、folder-view 目录解析**、文件名推导 ×2、歌曲信息行 ×2、剪贴板 ×2、**WebAudio 图：建图成功 / 均衡器增益 / 响度参数 / 频谱分箱 / 无分析器返回 null / 建图失败不静音**、**原生 SMTC 上报 / 无 Web 媒体会话时仍上报 / 按键动作 ×3**、**队列全量落盘 / GET 重试退避 / POST 不重试 / 重连退避 ×5** 等） |
-| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,ctxkinds,playbar,searchclear,foldertree,login,spectrum,audiosettings,update,gridvirt,transcodesettings,home,theme,removals,p1,scope,i18n}.test.mjs` | 47（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；**五种右键菜单都能弹出（用户 / 专辑 / 歌手 / 歌单 / 歌曲）×2**；音量悬停数值与播放条溢出；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**；**登录页只剩地址 + 用户名 + 密码**；**频谱条真的画出 + 样式与配色生效 + 无分析器时是基线**；**拖动 EQ 滑块 / 切预设 / 开关都会推给图**；**检查更新真的调后端 + 有更新才显示下载按钮 + 24 小时节流**；**网格窗口化：完整滚动高度 / 深滚动换窗 / 触底 / 缩放重算 + 歌单 / 搜索 / 收藏入口 ×3**；**转码配置项已从设置与服务器页移除**；**首页最近添加真实计数 + 无日期回退 ×2**；**跟随系统主题随 prefers-color-scheme 切换**；**五个假 UI 已移除**；**液态玻璃/高级动画生效 + 首页真实加载时间 + 搜索历史持久化 + 旧设置迁移 + 语言即时切换 ×4**；**纯播放器边界：歌词翻译/用户管理已移除 + 服务器信息只读 ×2**；**频谱样式/配色真实点击 ×1**；**主题色色块真实点击选中态 ×1**） |
+| 浏览器回归（需 Chromium） | `client/{scroll,csp,ctxmenu,ctxkinds,playbar,searchclear,foldertree,login,spectrum,audiosettings,update,gridvirt,transcodesettings,home,theme,removals,p1,scope,i18n}.test.mjs` | 51（页面滚动分区；CSP 下封面兜底生效 + 内联 `onerror` 确实被拦；**歌曲「更多」菜单九项齐全 + 锚点定位 + 逐项真实效果 ×3**；**五种右键菜单都能弹出（用户 / 专辑 / 歌手 / 歌单 / 歌曲）×2**；音量悬停数值与播放条溢出；**沉浸页进度实时同步 + 封面 / 歌名进入沉浸页 + 播放条快捷键悬停提示 + 点击播放列表抽屉外关闭 ×4**；**搜索框一键清空 + 停顿后光标不跑回行首**；**文件夹左树保持层级与展开状态**；**登录页只剩地址 + 用户名 + 密码**；**频谱条真的画出 + 样式与配色生效 + 无分析器时是基线**；**拖动 EQ 滑块 / 切预设 / 开关都会推给图**；**检查更新真的调后端 + 有更新才显示下载按钮 + 24 小时节流**；**网格窗口化：完整滚动高度 / 深滚动换窗 / 触底 / 缩放重算 + 歌单 / 搜索 / 收藏入口 ×3**；**转码配置项已从设置与服务器页移除**；**首页最近添加真实计数 + 无日期回退 ×2**；**跟随系统主题随 prefers-color-scheme 切换**；**五个假 UI 已移除**；**液态玻璃/高级动画生效 + 首页真实加载时间 + 搜索历史持久化 + 旧设置迁移 + 语言即时切换 ×4**；**纯播放器边界：歌词翻译/用户管理已移除 + 服务器信息只读 ×2**；**频谱样式/配色真实点击 ×1**；**主题色色块真实点击选中态 ×1**） |
 | 端到端自动化 | debug 构建 + `FT_E2E_*` | 登录 → 灌数据 → 播放 → 恢复断言 → 转码 HLS 播放断言 → 目录/歌单写操作自检 |
 | 手工验收 | 见 `README.md` | 封面 / 音频 / 转码 / 恢复 / 打包 |
 
-> 前端测试运行：`node --test client/*.test.mjs`（当前 117 项全通过；浏览器用例缺 Chromium 时自动跳过）。
+> 前端测试运行：`node --test client/*.test.mjs`（当前 121 项全通过；浏览器用例缺 Chromium 时自动跳过）。
 > Rust 测试运行：`cd src-tauri && cargo test`（需 Windows MSVC 环境；CI 的 Windows job 每次都会跑，44 项）。
 
 ### 开发注意

@@ -142,20 +142,22 @@ function sidebarHTML() {
 }
 /* 当前曲目可能为空（生产环境启动时已清掉 mock 播放态）→ 用占位对象 */
 const NO_SONG = { id: '', tKey: 'player.noSong', a: '', al: '', d: 0, fmt: '', q: '', size: '', cue: false, coverId: null };
+/* 播放条按钮的悬停提示：data-tip 为操作名，data-key 为对应快捷键（没有快捷键的按钮省略） */
+const pbTip = (label, key = '') => `data-tip="${esc(label)}"${key ? ` data-key="${esc(key)}"` : ''} aria-label="${esc(label + (key ? ' (' + key + ')' : ''))}"`;
 function playbarHTML() {
   const s = songById(store.now) || SONGS[0] || NO_SONG, p = s.d ? Math.min(100, store.pos / s.d * 100) : 0;
   const v = store.mute ? 0 : store.vol;
   const songTitle = s.tKey ? T(s.tKey) : s.t;
   return `
-  <div class="pb-now">${trackCover(s, 56, 10)}
-    <div class="meta"><div class="t">${songTitle}</div><div class="a">${s.a} · ${s.al}</div></div>
-    <span class="ib heart${store.favs.has(s.id) ? ' on' : ''}" data-act="fav" data-arg="${s.id}" title="${T(store.favs.has(s.id) ? 'common.unfavorite' : 'common.favorite')}">${ic('heart', 18)}</span></div>
+  <div class="pb-now"><span class="pb-cover" data-act="overlay" data-arg="player" aria-label="${T('palette.immersive')}">${trackCover(s, 56, 10)}</span>
+    <div class="meta" data-act="overlay" data-arg="player" aria-label="${T('palette.immersive')}"><div class="t">${songTitle}</div><div class="a">${s.a} · ${s.al}</div></div>
+    <span class="ib heart${store.favs.has(s.id) ? ' on' : ''}" data-act="fav" data-arg="${s.id}" ${pbTip(T(store.favs.has(s.id) ? 'common.unfavorite' : 'common.favorite'), 'F')}>${ic('heart', 18)}</span></div>
   <div class="pb-ctl">
-    <span class="ib${store.mode === 'shuffle' ? ' on' : ''}" data-act="mode" data-arg="shuffle" title="${T('play.mode.shuffle')}">${ic('shuffle', 19)}</span>
-    <span class="ib" data-act="prev" title="${T('common.prev')}">${ic('prev', 19)}</span>
-    <span class="pb-play" data-act="playtoggle" title="${T(store.playing ? 'common.pause' : 'common.play')}">${ic(store.playing ? 'pause' : 'play', 20)}</span>
-    <span class="ib" data-act="next" title="${T('common.next')}">${ic('next', 19)}</span>
-    <span class="ib${store.mode === 'loop1' || store.mode === 'loopall' ? ' on' : ''}" data-act="mode" data-arg="repeat" title="${modeLabel(store.mode)}">${ic('repeat', 19)}</span>
+    <span class="ib${store.mode === 'shuffle' ? ' on' : ''}" data-act="mode" data-arg="shuffle" ${pbTip(T('play.mode.shuffle'))}>${ic('shuffle', 19)}</span>
+    <span class="ib" data-act="prev" ${pbTip(T('common.prev'), '←')}>${ic('prev', 19)}</span>
+    <span class="pb-play" data-act="playtoggle" ${pbTip(T(store.playing ? 'common.pause' : 'common.play'), 'Space')}>${ic(store.playing ? 'pause' : 'play', 20)}</span>
+    <span class="ib" data-act="next" ${pbTip(T('common.next'), '→')}>${ic('next', 19)}</span>
+    <span class="ib${store.mode === 'loop1' || store.mode === 'loopall' ? ' on' : ''}" data-act="mode" data-arg="repeat" ${pbTip(modeLabel(store.mode))}>${ic('repeat', 19)}</span>
   </div>
   <div class="pb-mid">
     <div class="pb-prog"><span class="num" data-live="pos">${mmss(store.pos)}</span><div class="bar" data-seek="pos"><i style="width:${p}%"></i><b style="left:${p}%"></b></div><span class="num" data-live="dur">${mmss(s.d)}</span></div>
@@ -165,11 +167,11 @@ function playbarHTML() {
     </div>
   </div>
   <div class="pb-right">
-    <span class="ib${store.overlay === 'player' ? ' on' : ''}" data-act="overlay" data-arg="player" title="${T('player.lyrics')}">${ic('lyrics', 18)}</span>
-    <span class="ib${store.set.eq ? ' on' : ''}" data-act="eqtoggle" title="${T('player.equalizer')}">${ic('spectrum', 18)}</span>
-    <span class="ib${(store.overlay || '').includes('queue') ? ' on' : ''}" data-act="overlay" data-arg="queue" title="${T('player.queue')}">${ic('queue', 18)}</span>
-    <div class="vol"><span data-act="mute" title="${T('player.mute')}">${ic(store.mute || !store.vol ? 'mute' : 'volume', 18)}</span><div class="bar" data-seek="vol"><i style="width:${v}%"></i><b style="left:${v}%"></b><span class="vtip" style="left:${v}%">${v}</span></div></div>
-    <span class="ib" data-act="win" data-arg="max" title="${T('player.fullscreen')}">${ic('fullscreen', 18)}</span>
+    <span class="ib${store.overlay === 'player' ? ' on' : ''}" data-act="overlay" data-arg="player" ${pbTip(T('player.lyrics'), 'L')}>${ic('lyrics', 18)}</span>
+    <span class="ib${store.set.eq ? ' on' : ''}" data-act="eqtoggle" ${pbTip(T('player.equalizer'))}>${ic('spectrum', 18)}</span>
+    <span class="ib${(store.overlay || '').includes('queue') ? ' on' : ''}" data-act="overlay" data-arg="queue" ${pbTip(T('player.queue'), 'Ctrl P')}>${ic('queue', 18)}</span>
+    <div class="vol"><span data-act="mute" ${pbTip(T('player.mute'), 'M')}>${ic(store.mute || !store.vol ? 'mute' : 'volume', 18)}</span><div class="bar" data-seek="vol"><i style="width:${v}%"></i><b style="left:${v}%"></b><span class="vtip" style="left:${v}%">${v}</span></div></div>
+    <span class="ib" data-act="win" data-arg="max" ${pbTip(T('player.fullscreen'))}>${ic('fullscreen', 18)}</span>
   </div>`;
 }
 
@@ -1003,6 +1005,7 @@ VIEWS.srvset = () => `
 /* ============ 浮层 ============ */
 function immersiveHTML() {
   const s = songById(store.now) || SONGS[0] || NO_SONG, st = store.set;
+  const pct = s.d ? Math.max(0, Math.min(100, store.pos / s.d * 100)) : 0;
   const pos = store.pos + st.lrcOffset;
   const L = store.lyrics || { main: [] };
   const rows = L.main && L.main.length ? L.main : LYRICS;
@@ -1047,7 +1050,7 @@ function immersiveHTML() {
       </div>
       <div style="width:420px;flex:none;display:flex;justify-content:flex-end"><div class="spectrum ${spectrumStyle()}" style="${spectrumVars()}">${bars}</div></div>
     </div>
-    <div class="prog"><span class="num" data-live="pos">${mmss(store.pos)}</span><div class="bar" data-seek="pos"><i style="width:${s.d ? store.pos / s.d * 100 : 0}%"></i><b style="left:${s.d ? store.pos / s.d * 100 : 0}%"></b></div><span class="num" data-live="dur">${mmss(s.d)}</span></div>
+    <div class="prog"><span class="num" data-live="pos">${mmss(store.pos)}</span><div class="bar" data-seek="pos"><i style="width:${pct}%"></i><b style="left:${pct}%"></b></div><span class="num" data-live="dur">${mmss(s.d)}</span></div>
   </div>
 </div>`;
 }
@@ -1062,6 +1065,7 @@ function drawerHTML() {
       ${pastRow ? '' : `<span class="ib" style="width:26px;height:26px" data-act="qremove" data-arg="${s.id}" title="${T('common.remove')}">${ic('x', 14)}</span>`}
     </div>`;
   return `
+<div class="dw-scrim" data-act="closeoverlay"></div>
 <div class="drawer">
   <div class="dw-head"><h3>${T('queue.title')}</h3><span class="cnt num">${TN('count.tracksShort', q.length)}</span><span style="margin-left:auto"></span>
     <span class="btn sm${store.qReorder ? ' primary' : ''}" data-act="qreorder">${ic('sort', 14)}${T(store.qReorder ? 'queue.done' : 'queue.reorder')}</span>
@@ -1342,6 +1346,42 @@ function fmtLoadedAt(ts) {
   return I18N.date(ts, { month: 'long', day: 'numeric' }) + ' ' + I18N.time(ts);
 }
 
+/* ============ 播放条悬停提示（操作名 + 快捷键） ============
+   提示节点挂在 body 上：.pb-now 为了裁长歌名设了 overflow:hidden，
+   如果提示放在按钮内部会被一起裁掉。 */
+let tipEl = null, tipTarget = null;
+function hideKeyTip() {
+  tipTarget = null;
+  if (tipEl) tipEl.classList.remove('on');
+}
+function showKeyTip(el) {
+  const label = el.dataset.tip;
+  if (!label) { hideKeyTip(); return; }
+  if (!tipEl) {
+    tipEl = document.createElement('div');
+    tipEl.className = 'kbd-tip';
+    tipEl.setAttribute('role', 'tooltip');
+    document.body.appendChild(tipEl);
+  }
+  const key = el.dataset.key || '';
+  tipEl.innerHTML = `<span>${esc(label)}</span>${key ? `<kbd>${esc(key)}</kbd>` : ''}`;
+  const r = el.getBoundingClientRect();
+  const half = tipEl.offsetWidth / 2;
+  const x = Math.max(half + 8, Math.min(window.innerWidth - half - 8, r.left + r.width / 2));
+  tipEl.style.left = Math.round(x) + 'px';
+  tipEl.style.top = Math.round(Math.max(8, r.top - 36)) + 'px';
+  tipEl.classList.add('on');
+  tipTarget = el;
+}
+document.addEventListener('mouseover', e => {
+  const el = e.target && e.target.closest ? e.target.closest('#playbar [data-tip]') : null;
+  if (el === tipTarget) return;
+  if (el) showKeyTip(el); else hideKeyTip();
+});
+document.addEventListener('mouseout', e => { if (tipTarget && !e.relatedTarget) hideKeyTip(); });
+document.addEventListener('click', hideKeyTip, true);
+window.addEventListener('blur', hideKeyTip);
+
 /* ============ 路由与渲染 ============ */
 const NAV_OF = { home: 'home', library: 'library', albums: 'albums', album: 'albums', artists: 'artists', artist: 'artists', genres: 'genres', genre: 'genres', folders: 'folders', favorites: 'favorites', playlists: 'playlists', playlist: 'playlists', recent: 'recent', search: 'search', settings: 'settings', musicset: 'musicset', srvset: 'srvset' };
 const SCREENS = ['design-system', 'home', 'library', 'albums', 'album', 'artist', 'playlist', 'folders', 'search', 'settings', 'genres', 'genre', 'favorites', 'playlists', 'recent', 'musicset', 'srvset'];
@@ -1467,6 +1507,7 @@ function render() {
     $('#content').innerHTML = `<div class="page"><p>${T('state.renderFailed', { detail: esc(e.message || e) })}</p></div>`;
   }
   try {
+    hideKeyTip();
     $('#playbar').innerHTML = libraryBlocked ? '' : playbarHTML();
   } catch (e) {
     if (FN && FN.reportErr) FN.reportErr('PLAYBAR_ERR ' + (e.message || e) + ' | ' + (e.stack || '').split('\n')[1]);
@@ -2356,7 +2397,7 @@ function paintPos() {
   const s = songById(store.now), dur = s && s.d ? s.d : 0;
   const p = dur ? Math.max(0, Math.min(100, store.pos / dur * 100)) : 0;
   document.querySelectorAll('[data-live="pos"]').forEach(n => { n.textContent = mmss(store.pos); });
-  document.querySelectorAll('#playbar [data-seek="pos"]').forEach(bar => {
+  document.querySelectorAll('[data-seek="pos"]').forEach(bar => {
     const i = bar.querySelector('i'), b = bar.querySelector('b');
     if (i) i.style.width = p + '%';
     if (b) b.style.left = p + '%';
@@ -2377,8 +2418,8 @@ setInterval(() => {
   } else store.pos += 1;
   // 真实播放由 audio 的 ended 事件推进；这里只兜底 mock 时钟（P1-7）
   if (!FN.hasTauri && store.pos >= s.d) { next(true); rerender(); return; }
-  if (store.overlay === 'player') { updateLyricHighlight(); }
-  else paintPos();
+  paintPos();
+  if (store.overlay === 'player') updateLyricHighlight();
 }, 1000);
 /* 歌词高亮滚动：只改 class，不重建 DOM（否则丢失滚动位置） */
 function updateLyricHighlight() {

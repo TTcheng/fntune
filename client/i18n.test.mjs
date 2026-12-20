@@ -94,7 +94,7 @@ test('界面切换：语言按钮、持久化、通知与自动语言', { skip }
       const before = {
         locale: I18N.locale, pref: store.set.lang, title: document.title,
         search: document.querySelector('#q').getAttribute('placeholder'),
-        play: document.querySelector('#playbar [data-act="playtoggle"]').getAttribute('title')
+        play: document.querySelector('#playbar [data-act="playtoggle"]').getAttribute('data-tip')
       };
       toast({ key: 'error.address.required' });
       ACT.setlang('en-US');
@@ -102,7 +102,7 @@ test('界面切换：语言按钮、持久化、通知与自动语言', { skip }
         locale: I18N.locale, lang: document.documentElement.lang, setLang: store.set.lang,
         tab: store.set.tab, route: store.route, title: document.title,
         search: document.querySelector('#q').getAttribute('placeholder'),
-        play: document.querySelector('#playbar [data-act="playtoggle"]').getAttribute('title'),
+        play: document.querySelector('#playbar [data-act="playtoggle"]').getAttribute('data-tip'),
         heading: document.querySelector('#content h1').textContent,
         toast: document.querySelector('#win > .toast')?.textContent || '',
         savedLang: saved.length ? saved[saved.length - 1].set.lang : null

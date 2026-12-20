@@ -145,3 +145,152 @@ test('即使内层盒子失去 min-width:0，外层裁剪仍拦住文字', { ski
   assert.equal(info.nowOverflow, 'hidden', '.pb-now 的 overflow:hidden 是墨迹不越界的最后防线');
   assert.ok(info.nowRight <= info.ctlLeft, '.pb-now 右边界不得越过 .pb-ctl 左边界');
 });
+
+test('沉浸播放页进度条实时跟随播放位置', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+  await page.waitForTimeout(300);
+  const read = () => page.evaluate(() => {
+    const bar = document.querySelector('#win > .overlay .imm [data-seek="pos"]');
+    return {
+      pos: document.querySelector('#win > .overlay .imm [data-live="pos"]').textContent,
+      fill: parseFloat(bar.querySelector('i').style.width),
+      handle: parseFloat(bar.querySelector('b').style.left),
+      storePos: store.pos,
+      dur: songById(store.now).d
+    };
+  });
+  await page.evaluate(() => {
+    document.documentElement.classList.add('app');
+    const s = SONGS[0];
+    s.d = 300;
+    store.now = s.id; store.playing = true; store.pos = 10;
+    store.overlay = 'player';
+    render();
+    paintPos();
+  });
+  const before = await read();
+  await page.waitForTimeout(1300);
+  const after = await read();
+  await browser.close();
+  assert.deepEqual(errors, [], '页面不应有异常');
+  assert.ok(after.pos !== before.pos, '沉浸页时间数字必须随时间更新');
+  assert.ok(after.fill > before.fill, '沉浸页进度条填充必须随时间前进');
+  assert.ok(Math.abs(after.fill - after.storePos / after.dur * 100) < 0.1, '进度条必须与当前位置同源');
+  assert.equal(after.fill, after.handle, '填充与手柄必须同一个百分比');
+});
+
+test('点击播放条左下角封面或歌名进入沉浸播放页', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    document.documentElement.classList.add('app');
+    store.now = SONGS[0].id; store.playing = false; store.overlay = null;
+    render();
+  });
+  await page.locator('.pb-now .cover').click();
+  const byCover = await page.evaluate(() => ({ overlay: store.overlay, hasImm: !!document.querySelector('#win > .overlay .imm') }));
+  await page.keyboard.press('Escape');
+  await page.locator('.pb-now .t').click();
+  const byTitle = await page.evaluate(() => ({ overlay: store.overlay, hasImm: !!document.querySelector('#win > .overlay .imm') }));
+  await browser.close();
+  assert.deepEqual(errors, [], '页面不应有异常');
+  assert.deepEqual(byCover, { overlay: 'player', hasImm: true }, '点封面应进入沉浸播放页');
+  assert.deepEqual(byTitle, { overlay: 'player', hasImm: true }, '点歌名应进入沉浸播放页');
+});
+
+test('播放条按钮悬停显示快捷键提示', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    document.documentElement.classList.add('app');
+    store.now = SONGS[0].id; store.playing = true; store.overlay = null;
+    render();
+  });
+  const keys = await page.evaluate(() => {
+    const key = sel => { const el = document.querySelector(sel); return el ? el.dataset.key || '' : null; };
+    return {
+      play: key('#playbar [data-act="playtoggle"]'),
+      prev: key('#playbar .pb-ctl [data-act="prev"]'),
+      next: key('#playbar .pb-ctl [data-act="next"]'),
+      fav: key('#playbar [data-act="fav"]'),
+      cover: key('#playbar .pb-cover'),
+      title: key('#playbar .meta'),
+      lyrics: key('#playbar .pb-right [data-act="overlay"][data-arg="player"]'),
+      queue: key('#playbar .pb-right [data-act="overlay"][data-arg="queue"]'),
+      mute: key('#playbar [data-act="mute"]'),
+    };
+  });
+  assert.deepEqual(keys, {
+    play: 'Space', prev: '←', next: '→', fav: 'F', cover: '',
+    title: '', lyrics: 'L', queue: 'Ctrl P', mute: 'M'
+  }, '播放条按钮应标注对应快捷键');
+  const noCoverTip = await page.evaluate(() => {
+    const cover = document.querySelector('#playbar .pb-cover');
+    const meta = document.querySelector('#playbar .pb-now .meta');
+    return { cover: cover.hasAttribute('data-tip'), meta: meta.hasAttribute('data-tip') };
+  });
+  assert.deepEqual(noCoverTip, { cover: false, meta: false }, '左下角封面与歌名不应有悬停提示');
+
+  await page.locator('#playbar .pb-now .cover').hover();
+  await page.waitForTimeout(200);
+  const coverTipHidden = await page.evaluate(() => !document.querySelector('.kbd-tip.on'));
+  assert.equal(coverTipHidden, true, '悬停封面不应弹出提示');
+
+  await page.locator('#playbar [data-act="playtoggle"]').hover();
+  await page.waitForTimeout(200);
+  const playTip = await page.evaluate(() => {
+    const t = document.querySelector('.kbd-tip.on');
+    return t ? { text: t.textContent, key: (t.querySelector('kbd') || {}).textContent || '' } : null;
+  });
+  assert.ok(playTip, '悬停播放按钮应出现提示');
+  assert.equal(playTip.key, 'Space');
+  assert.ok(playTip.text.includes('暂停'));
+
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(200);
+  const hidden = await page.evaluate(() => !document.querySelector('.kbd-tip.on'));
+  await browser.close();
+  assert.deepEqual(errors, [], '页面不应有异常');
+  assert.equal(hidden, true, '鼠标移开后提示应隐藏');
+});
+
+test('点击播放列表侧边栏以外区域自动隐藏', { skip }, async () => {
+  const browser = await chromium.launch({ args: ['--no-sandbox'] });
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 894 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('file://' + join(dir, 'index.html'), { waitUntil: 'load' });
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    document.documentElement.classList.add('app');
+    store.now = SONGS[0].id; store.playing = true; store.overlay = null;
+    render();
+  });
+  await page.locator('#playbar .pb-right [data-act="overlay"][data-arg="queue"]').click();
+  const opened = await page.evaluate(() => ({ overlay: store.overlay, hasDrawer: !!document.querySelector('#win > .overlay .drawer') }));
+  assert.deepEqual(opened, { overlay: 'queue', hasDrawer: true }, '点击播放列表按钮应打开侧边栏');
+
+  // 点侧边栏内部空白（标题文字）不应收起
+  await page.locator('.drawer .dw-head h3').click();
+  const inside = await page.evaluate(() => ({ overlay: store.overlay, hasDrawer: !!document.querySelector('#win > .overlay .drawer') }));
+  assert.deepEqual(inside, { overlay: 'queue', hasDrawer: true }, '点击侧边栏内部不应关闭');
+
+  // 点侧边栏以外区域应收起
+  await page.mouse.click(300, 300);
+  const afterOutside = await page.evaluate(() => ({ overlay: store.overlay, hasDrawer: !!document.querySelector('#win > .overlay .drawer') }));
+  await browser.close();
+  assert.deepEqual(errors, [], '页面不应有异常');
+  assert.deepEqual(afterOutside, { overlay: null, hasDrawer: false }, '点击侧边栏以外区域应自动隐藏侧边栏');
+});

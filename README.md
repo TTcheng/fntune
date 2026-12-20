@@ -27,6 +27,7 @@ Windows x64（安装包约 2.5 MB，NSIS）：
 
 | 版本 | 安装包 |
 |---|---|
+| [v0.3.1](https://github.com/TTcheng/fntune/releases/tag/v0.3.1) | [FnTune_0.3.1_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.3.1/FnTune_0.3.1_x64-setup.exe) |
 | [v0.3.0](https://github.com/TTcheng/fntune/releases/tag/v0.3.0) | [FnTune_0.3.0_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.3.0/FnTune_0.3.0_x64-setup.exe) |
 | [v0.2.2](https://github.com/TTcheng/fntune/releases/tag/v0.2.2) | [FnTune_0.2.2_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.2.2/FnTune_0.2.2_x64-setup.exe) |
 | [v0.2.1](https://github.com/TTcheng/fntune/releases/tag/v0.2.1) | [FnTune_0.2.1_x64-setup.exe](https://github.com/TTcheng/fntune/releases/download/v0.2.1/FnTune_0.2.1_x64-setup.exe) |
@@ -117,7 +118,7 @@ cd fntune
 打包安装包：
 
 ```powershell
-.\build.ps1          # release + NSIS → dist\FnTune_0.3.0_x64-setup.exe
+.\build.ps1          # release + NSIS → dist\FnTune_0.3.1_x64-setup.exe
 ```
 
 ---
@@ -133,7 +134,7 @@ FnTune/
 │  ├─ i18n.js / locales/  # 三语界面核心与简体 / 繁體 / English 文案目录
 │  ├─ net.js              # 桥接层：invoke 封装、地址校验、字段映射、播放胶水
 │  ├─ vendor/             # hls.js 1.7.4（Apache-2.0，含许可声明）
-│  └─ *.test.mjs          # 自检（node --test，117 用例；部分需 Chromium）
+│  └─ *.test.mjs          # 自检（node --test，121 用例；部分需 Chromium）
 ├─ src-tauri/
 │  ├─ Cargo.toml  tauri.conf.json  build.rs
 │  ├─ capabilities/default.json
@@ -201,7 +202,7 @@ NSIS 只占约 3s，构建时间几乎全在 release 编译（`lto = true`）；
 ### 测试
 
 ```powershell
-node --test client/*.test.mjs       # 前端（117 用例）
+node --test client/*.test.mjs       # 前端（121 用例）
 cd src-tauri && cargo test          # Rust（30 用例）
 ```
 
