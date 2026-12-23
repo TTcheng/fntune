@@ -27,7 +27,7 @@ native-tls = "0.2"
 # 原生 SMTC 发布端：Windows.Media.SystemMediaTransportControls +
 # ISystemMediaTransportControlsInterop（桌面应用用 HWND 取控制器）。
 # 版本与 tauri 2 已依赖的 windows 保持一致，避免双版本并存。
-windows = { version = "0.62", features = ["Foundation", "Media", "Win32_Foundation", "Win32_System_WinRT"] }
+windows = { version = "0.101", features = ["Foundation", "Media", "Win32_Foundation", "Win32_System_WinRT"] }
 
 [profile.release]
 lto = true
